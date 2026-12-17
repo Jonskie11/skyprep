@@ -38,7 +38,7 @@ function Dots({ value }) {
   );
 }
 
-export function PinLock({ user, onUnlock, onSignOut }) {
+export function PinLock({ user, onUnlock, onSignOut, active = true }) {
   const [stage, setStage] = useState('checking');
   const [pin, setPin] = useState('');
   const [firstPin, setFirstPin] = useState('');
@@ -55,6 +55,7 @@ export function PinLock({ user, onUnlock, onSignOut }) {
   const [biometricReady, setBiometricReady] = useState(false);
   const [biometricEnrolled, setBiometricEnrolled] = useState(false);
   const pinRef = useRef('');
+  const autoBiometricRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -249,7 +250,7 @@ export function PinLock({ user, onUnlock, onSignOut }) {
     }
   };
 
-  const unlockWithBiometric = async () => {
+  const unlockWithBiometric = async (automatic = false) => {
     setBusy(true);
     setError('');
     try {
@@ -258,13 +259,22 @@ export function PinLock({ user, onUnlock, onSignOut }) {
     } catch (err) {
       setError(
         err.name === 'NotAllowedError'
-          ? 'Fingerprint or phone unlock was cancelled.'
+          ? automatic
+            ? 'Fingerprint was cancelled. Tap the fingerprint button below or enter your PIN.'
+            : 'Fingerprint or phone unlock was cancelled.'
           : err.message || 'Could not unlock with fingerprint or phone screen lock.'
       );
     } finally {
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (!active || autoBiometricRef.current) return;
+    if (stage !== 'unlock' || !biometricReady || !biometricEnrolled || busy) return;
+    autoBiometricRef.current = true;
+    void unlockWithBiometric(true);
+  }, [active, stage, biometricReady, biometricEnrolled, busy]);
 
   const resetBySignout = async () => {
     if (!onSignOut) {
@@ -300,7 +310,7 @@ export function PinLock({ user, onUnlock, onSignOut }) {
   const copy = stage === 'checking'
     ? 'Checking how this chat is protected on this device.'
     : stage === 'unlock'
-      ? 'Enter your PIN, or use fingerprint / phone screen lock.'
+      ? 'Unlock with fingerprint or phone screen lock, or enter your PIN below.'
       : stage === 'create'
         ? recovery
           ? 'Your answer was verified. Create a new PIN to finish the reset.'

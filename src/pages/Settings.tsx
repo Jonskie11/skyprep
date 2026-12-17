@@ -487,7 +487,7 @@ export function Settings() {
             <p className="small muted" style={{ margin: 0 }}>
               Install the Android app to test SkyPrep and SkyChat on your phone. It uses the same account and connects to the same SkyChat server.
             </p>
-            <a className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} href="./downloads/SkyPrep-20261217b.apk" download="SkyPrep-20261217b.apk">
+            <a className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} href="./downloads/SkyPrep-20261218a.apk" download="SkyPrep-20261218a.apk">
               <Download size={14} /> Download APK
             </a>
             <span className="tiny muted">Android may ask you to allow installs from this browser. The APK is a debug build for testing.</span>

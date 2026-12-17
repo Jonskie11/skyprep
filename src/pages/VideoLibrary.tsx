@@ -150,6 +150,12 @@ export function VideoLibrary() {
     toast({ title: 'Video removed', message: 'The link was removed from this device.', tone: 'bad' });
   };
 
+  const focusVideoForm = () => {
+    const field = document.getElementById('video-url');
+    field?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    field?.focus({ preventScroll: true });
+  };
+
   return (
     <div className="page">
       <div className="page-head">
@@ -171,7 +177,7 @@ export function VideoLibrary() {
         </div>
       </div>
 
-      <div className="video-library-layout">
+      <div className={`video-library-layout ${videos.length ? '' : 'video-empty-layout'}`}>
         <div className="stack stack-4">
           {selected ? (
             <div className="card card-pad stack stack-3 video-player-card">
@@ -234,12 +240,12 @@ export function VideoLibrary() {
               </div>
             </div>
           ) : (
-            <div className="card card-pad">
+            <div className="card card-pad video-empty-card">
               <EmptyState
                 title="No video selected"
-                text="Add a YouTube review or lecture link on the right, then it will play here."
+                text="Add a YouTube review or lecture link, then it will play here."
                 action={
-                  <button type="button" className="btn btn-primary" onClick={() => document.getElementById('video-url')?.focus()}>
+                  <button type="button" className="btn btn-primary" onClick={focusVideoForm}>
                     <Plus /> Add a video
                   </button>
                 }

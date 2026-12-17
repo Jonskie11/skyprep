@@ -216,6 +216,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState([]);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const [sending, setSending] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [typing, setTyping] = useState('');
@@ -254,7 +255,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [storyView, setStoryView] = useState(null);
   const [call, setCall] = useState(null);
   const [callMinimized, setCallMinimized] = useState(false);
-  const [embeddedActive, setEmbeddedActive] = useState(true);
+  const [embeddedActive, setEmbeddedActive] = useState(!embedded);
   const [cameras, setCameras] = useState([]);
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
@@ -290,6 +291,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const messagesRef = useRef(null);
   const fileRef = useRef(null);
   const mediaRef = useRef(null);
+  const dragDepthRef = useRef(0);
   const pickerOpenRef = useRef(false);
   const pickerGuardUntilRef = useRef(0);
   const typingTimer = useRef(0);
@@ -307,7 +309,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const remoteVideoRef = useRef(null);
   const localVideoRef = useRef(null);
   const contactNicknamesRef = useRef(contactNicknames);
-  const embeddedActiveRef = useRef(true);
+  const embeddedActiveRef = useRef(!embedded);
   embeddedActiveRef.current = embeddedActive;
   const longPressRef = useRef({ timer: 0, x: 0, y: 0, fired: false });
 
@@ -355,6 +357,37 @@ export function ChatApp({ token, user, onUserChange }) {
     if (!picked.length) return;
     setAttachments((current) => [...current, ...picked]);
     event.target.value = '';
+  };
+
+  const dragHasFiles = (event) => Array.from(event.dataTransfer?.types || []).includes('Files');
+
+  const handleDragEnter = (event) => {
+    if (!active || !dragHasFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDraggingFiles(true);
+  };
+
+  const handleDragOver = (event) => {
+    if (!active || !dragHasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (event) => {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (!dragDepthRef.current) setDraggingFiles(false);
+  };
+
+  const handleDrop = (event) => {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDraggingFiles(false);
+    if (!active) return;
+    const files = Array.from(event.dataTransfer?.files || []);
+    if (files.length) setAttachments((current) => [...current, ...files]);
   };
 
   const removeAttachment = (index) => {
@@ -1714,7 +1747,7 @@ export function ChatApp({ token, user, onUserChange }) {
   if (locked) {
     return (
       <>
-        <PinLock user={user} onUnlock={() => setLocked(false)} onSignOut={signOut} />
+        <PinLock user={user} onUnlock={() => setLocked(false)} onSignOut={signOut} active={embeddedActive} />
         {callOverlay}
         {toast && <div className="toast-note">{toast}</div>}
       </>
@@ -1906,7 +1939,20 @@ export function ChatApp({ token, user, onUserChange }) {
         </div>
       </aside>
 
-      <section className={`chat-thread ${!mobileList ? 'mobile-show' : ''}`}>
+      <section
+        className={`chat-thread ${!mobileList ? 'mobile-show' : ''}`}
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
+        {draggingFiles && (
+          <div className="chat-drop-overlay" aria-hidden="true">
+            <Paperclip size={24} />
+            <strong>Drop files to attach</strong>
+            <span>Photos, videos, PDFs, and notes are supported.</span>
+          </div>
+        )}
         {!active ? (
           <div className="thread-empty">
             <span className="empty-cloud"><Cloud size={34} /></span>
@@ -2586,6 +2632,34 @@ function CallLog({ call, mine, onCall }) {
   );
 }
 
+async function downloadAttachmentFile(src, name) {
+  const filename = name || 'attachment';
+  try {
+    const response = await fetch(src);
+    if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  } catch {
+    // Signed storage URLs can be cross-origin; opening them still lets the
+    // browser save the file if a programmatic blob download is blocked.
+    const anchor = document.createElement('a');
+    anchor.href = src;
+    anchor.download = filename;
+    anchor.target = '_blank';
+    anchor.rel = 'noreferrer';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+}
+
 function MediaViewer({ media, onClose }) {
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose(); };
@@ -2597,7 +2671,7 @@ function MediaViewer({ media, onClose }) {
       <div className="media-viewer-head" onMouseDown={(event) => event.stopPropagation()}>
         <strong className="ellipsis">{media.name || 'Attachment'}</strong>
         <div className="media-viewer-actions">
-          <a className="icon-btn" href={media.src} download={media.name} aria-label="Download"><Download size={17} /></a>
+          <button type="button" className="icon-btn" onClick={() => void downloadAttachmentFile(media.src, media.name)} aria-label="Download"><Download size={17} /></button>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close viewer"><X size={19} /></button>
         </div>
       </div>
@@ -2640,14 +2714,24 @@ function Attachment({ message, conversation, userId, onOpenMedia }) {
   const mime = sealed?.mime || file.mime;
   if (mime.startsWith('image/')) {
     return (
-      <button
-        type="button"
-        className="attachment-image"
-        onClick={() => onOpenMedia?.({ type: 'image', src, name: file.name })}
-        aria-label={`Open ${file.name}`}
-      >
-        <img src={src} alt={file.name} loading="lazy" />
-      </button>
+      <div className="attachment-image-wrap">
+        <button
+          type="button"
+          className="attachment-image"
+          onClick={() => onOpenMedia?.({ type: 'image', src, name: file.name })}
+          aria-label={`Open ${file.name}`}
+        >
+          <img src={src} alt={file.name} loading="lazy" />
+        </button>
+        <button
+          type="button"
+          className="media-open"
+          onClick={() => void downloadAttachmentFile(src, file.name)}
+          aria-label={`Download ${file.name}`}
+        >
+          <Download size={15} />
+        </button>
+      </div>
     );
   }
   if (mime.startsWith('video/')) {
@@ -2669,7 +2753,17 @@ function Attachment({ message, conversation, userId, onOpenMedia }) {
     return <audio className="attachment-audio" src={src} controls preload="metadata" />;
   }
   return (
-    <a className="attachment-file" href={src} target="_blank" rel="noreferrer" download={file.name}>
+    <a
+      className="attachment-file"
+      href={src}
+      target="_blank"
+      rel="noreferrer"
+      download={file.name}
+      onClick={(event) => {
+        event.preventDefault();
+        void downloadAttachmentFile(src, file.name);
+      }}
+    >
       <span className="attachment-file-icon"><FileText size={19} /></span>
       <span><strong>{file.name}</strong><small>{formatBytes(file.size)}</small></span>
       <Download size={16} />

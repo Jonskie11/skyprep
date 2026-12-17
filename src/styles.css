@@ -1233,11 +1233,31 @@ summary { outline-offset: 2px; }
   align-items: start;
 }
 .chat-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-height: 520px;
 }
+.chat-drop-overlay {
+  position: absolute;
+  inset: 10px;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 2px dashed var(--accent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--sky-50) 88%, transparent);
+  color: var(--accent-strong);
+  text-align: center;
+  pointer-events: none;
+  backdrop-filter: blur(5px);
+}
+.chat-drop-overlay strong { font-size: 15px; }
+.chat-drop-overlay span { font-size: 12px; color: var(--muted); }
 .chat-head {
   display: flex;
   align-items: center;
@@ -1422,16 +1442,33 @@ summary { outline-offset: 2px; }
   margin-bottom: 0;
 }
 .chat-bubble-image-link {
+  position: relative;
   display: inline-flex;
+  padding: 0;
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  background: transparent;
+  cursor: pointer;
 }
 .chat-bubble-image {
   display: block;
   max-width: min(220px, 100%);
   max-height: 180px;
   object-fit: cover;
+}
+.chat-bubble-download {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: rgba(8, 47, 73, 0.72);
+  color: #fff;
+  backdrop-filter: blur(4px);
 }
 .chat-bubble-file {
   display: inline-flex;
@@ -1442,10 +1479,15 @@ summary { outline-offset: 2px; }
   border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
   border-radius: 9px;
   background: color-mix(in srgb, currentColor 7%, transparent);
+  color: inherit;
+  font: inherit;
   font-size: 11.5px;
   font-weight: 600;
+  text-align: left;
+  cursor: pointer;
   overflow-wrap: anywhere;
 }
+.chat-bubble-file .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-message.user .chat-bubble-file {
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.25);
@@ -2921,4 +2963,6 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
 @media (max-width: 900px) {
   .video-library-layout { grid-template-columns: 1fr; }
   .video-library-aside { position: static; }
+  .video-library-layout.video-empty-layout .video-library-aside { order: -1; }
+  .video-library-layout.video-empty-layout .video-empty-card { display: none; }
 }

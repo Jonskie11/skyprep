@@ -122,3 +122,10 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 
 - Native and desktop Google sign-in now send Supabase back to the hosted app root (`APP_AUTH_URL`) instead of a launcher URL with query flags or a localhost callback. The native/desktop return target is remembered in localStorage, and `main.tsx` renders `GoogleAuthLauncher` when it sees an OAuth `code` plus that flag. This keeps the Supabase redirect allowlist limited to the root URL.
 - `GoogleAuthLauncher` also shows a manual `skyprep://auth?...` fallback link if Android does not honor the `intent://` launch automatically. Rebuild the APK after changing this file.
+
+### v1.14.8 chat downloads, drop zones, and unlock notes (2026-12-18)
+
+- AI study-buddy image attachments are data URLs; do not use them directly as `href` for a new tab (mobile Chrome blocks top-frame `data:` navigation). `downloadAttachment` converts images to blobs and documents to `.txt` blobs and saves with an anchor download.
+- SkyChat attachment URLs are short-lived cross-origin Supabase signed URLs, so the HTML `download` attribute is ignored on mobile. `downloadAttachmentFile` fetches the URL into a blob first and falls back to opening the signed URL; keep the image overlay, media-viewer, and file-row actions using this helper.
+- Both the AI chat card and the SkyChat thread accept OS file drops. Keep the drag-depth ref so `dragleave` events from child elements do not hide the overlay early.
+- `PinLock` auto-starts biometric verification only when the embedded SkyChat is active. `embeddedActive` starts false inside an iframe so the hidden SkyChat preload does not trigger a fingerprint prompt at app launch; the PIN keypad stays available if biometrics are cancelled or unsupported.

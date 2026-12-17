@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Bot, FileText, Image as ImageIcon, Loader2, MessageSquare, Paperclip, Plus, Send, Settings2, Sparkles, Trash2, User, X } from 'lucide-react';
+import { AlertTriangle, Bot, Download, FileText, Image as ImageIcon, Loader2, MessageSquare, Paperclip, Plus, Send, Settings2, Sparkles, Trash2, User, X } from 'lucide-react';
 import { useApp } from '../store/store';
 import { chatWithAi, isAiConfigured, tidyAiText, type AiConfig, type AiMessage } from '../lib/ai';
 import { attachmentFromFile, isImageAttachmentFile } from '../lib/attachments';
@@ -21,6 +21,45 @@ function prettySize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+function dataUrlBlob(dataUrl: string): Blob {
+  const [header, payload = ''] = dataUrl.split(',');
+  const mime = /^data:([^;]+)/.exec(header)?.[1] || 'application/octet-stream';
+  if (!/;base64/i.test(header)) {
+    return new Blob([decodeURIComponent(payload)], { type: mime });
+  }
+  const binary = atob(payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+function downloadAttachment(attachment: AiAttachment) {
+  if (attachment.kind === 'image' && attachment.dataUrl) {
+    const type = /^data:([^;]+)/.exec(attachment.dataUrl)?.[1] || 'image/jpeg';
+    const ext = type.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
+    const base = (attachment.name || 'photo').replace(/\.[^./\\]+$/, '');
+    saveBlob(dataUrlBlob(attachment.dataUrl), `${base}.${ext}`);
+    return;
+  }
+  if (attachment.text) {
+    const base = (attachment.name || 'attachment').replace(/\.[^./\\]+$/, '');
+    saveBlob(new Blob([attachment.text], { type: 'text/plain;charset=utf-8' }), `${base}.txt`);
+    return;
+  }
+  throw new Error('This attachment has no downloadable content.');
 }
 
 const FOLLOW_UPS = [
@@ -61,10 +100,12 @@ export function Assistant() {
   const [startingNew, setStartingNew] = useState(false);
   const [attachments, setAttachments] = useState<AiAttachment[]>([]);
   const [attaching, setAttaching] = useState(false);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const cloud = studyCloudReady();
   const endRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
   const aiConfig: AiConfig = {
     provider: state.settings.aiProvider,
     apiKey: state.settings.aiApiKey,
@@ -130,8 +171,51 @@ export function Assistant() {
     setAttaching(false);
   };
 
+  const hasDraggedFiles = (event: DragEvent) =>
+    Array.from(event.dataTransfer?.types ?? []).includes('Files');
+
+  const onDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDraggingFiles(true);
+  };
+
+  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (!dragDepthRef.current) setDraggingFiles(false);
+  };
+
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDraggingFiles(false);
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length) void addFiles(files);
+  };
+
   const removeAttachment = (id: string) => {
     setAttachments((current) => current.filter((attachment) => attachment.id !== id));
+  };
+
+  const saveAttachment = (attachment: AiAttachment) => {
+    try {
+      downloadAttachment(attachment);
+    } catch (err) {
+      toast({
+        title: 'Download failed',
+        message: err instanceof Error ? err.message : 'That attachment could not be saved.',
+        tone: 'bad',
+      });
+    }
   };
 
   const send = async (prompt?: string) => {
@@ -247,7 +331,20 @@ export function Assistant() {
       )}
 
       <div className="assistant-layout">
-        <div className="card card-pad chat-card">
+        <div
+          className="card card-pad chat-card"
+          onDragEnter={onDragEnter}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+        >
+          {draggingFiles && (
+            <div className="chat-drop-overlay" aria-hidden="true">
+              <Paperclip size={22} />
+              <strong>Drop files to attach</strong>
+              <span>Photos, screenshots, PDFs, and notes are supported.</span>
+            </div>
+          )}
           <div className="chat-head">
             <div className="row gap-8">
               <span className="chat-avatar ai"><Bot size={17} /></span>
@@ -289,21 +386,29 @@ export function Assistant() {
                     <div className="chat-bubble-attachments">
                       {message.attachments.map((attachment) => (
                         attachment.kind === 'image' && attachment.dataUrl ? (
-                          <a
+                          <button
                             key={attachment.id}
+                            type="button"
                             className="chat-bubble-image-link"
-                            href={attachment.dataUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={attachment.name}
+                            onClick={() => saveAttachment(attachment)}
+                            title={`Download ${attachment.name}`}
+                            aria-label={`Download ${attachment.name}`}
                           >
                             <img className="chat-bubble-image" src={attachment.dataUrl} alt={attachment.name} />
-                          </a>
+                            <span className="chat-bubble-download" aria-hidden="true"><Download size={13} /></span>
+                          </button>
                         ) : (
-                          <span key={attachment.id} className="chat-bubble-file" title={attachment.name}>
+                          <button
+                            key={attachment.id}
+                            type="button"
+                            className="chat-bubble-file"
+                            onClick={() => saveAttachment(attachment)}
+                            title={`Download ${attachment.name}`}
+                          >
                             <FileText size={13} />
-                            {attachment.name}
-                          </span>
+                            <span className="ellipsis">{attachment.name}</span>
+                            <Download size={13} />
+                          </button>
                         )
                       ))}
                     </div>
@@ -419,11 +524,6 @@ export function Assistant() {
                   event.preventDefault();
                   void addFiles(files);
                 }
-              }}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => {
-                event.preventDefault();
-                if (event.dataTransfer.files.length) void addFiles(event.dataTransfer.files);
               }}
               disabled={!hasKey || busy}
             />

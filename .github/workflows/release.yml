@@ -21,19 +21,19 @@ jobs:
       - name: Verify release assets
         run: |
           set -euo pipefail
-          ls -lh downloads/SkyPrep-20261217b.apk
-          ls -lh downloads/SkyPrep-Web-20261217b.zip
+          ls -lh downloads/SkyPrep-20261218a.apk
+          ls -lh downloads/SkyPrep-Web-20261218a.zip
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.14.7
-          name: SkyPrep v1.14.7
+          tag_name: v1.14.8
+          name: SkyPrep v1.14.8
           body: |
-            SkyPrep v1.14.7 includes the hosted Edge voices, the latest web/PWA build, and an updated Android APK.
+            SkyPrep v1.14.8 adds reliable chat attachment downloads, drag-and-drop files, automatic fingerprint unlock with PIN fallback, and a cleaner mobile video library.
 
             The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
           files: |
-            downloads/SkyPrep-20261217b.apk
-            downloads/SkyPrep-Web-20261217b.zip
+            downloads/SkyPrep-20261218a.apk
+            downloads/SkyPrep-Web-20261218a.zip
           fail_on_unmatched_files: true
