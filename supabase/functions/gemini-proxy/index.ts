@@ -144,12 +144,14 @@ Deno.serve(async (request) => {
 
   const authorization = request.headers.get('Authorization') ?? '';
   if (!authorization.startsWith('Bearer ')) return response({ error: 'Sign in to use SkyPrep AI.' }, 401);
+  const token = authorization.slice('Bearer '.length).trim();
+  if (!token) return response({ error: 'Sign in to use SkyPrep AI.' }, 401);
 
   const supabase = createClient(supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authorization } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data: authData, error: authError } = await supabase.auth.getUser();
+  // Pass the user JWT explicitly; getUser() without it looks for a stored session.
+  const { data: authData, error: authError } = await supabase.auth.getUser(token);
   if (authError || !authData.user) return response({ error: 'Your session expired. Sign in again.' }, 401);
 
   let body: ProxyBody;

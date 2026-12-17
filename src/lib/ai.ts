@@ -837,6 +837,21 @@ async function callAnthropic(config: AiConfig, options: CallOptions): Promise<st
   return text;
 }
 
+async function proxyErrorDetail(error: unknown): Promise<string> {
+  const context = (error as { context?: Response } | null)?.context;
+  if (!context) return '';
+  try {
+    const body = (await context.clone().json()) as { error?: string; message?: string };
+    return body.error || body.message || '';
+  } catch {
+    try {
+      return (await context.clone().text()).slice(0, 300);
+    } catch {
+      return '';
+    }
+  }
+}
+
 async function callSkyPrepAi(config: AiConfig, options: CallOptions): Promise<string> {
   const supabase = getSupabase();
   if (!supabase) throw new Error('SkyPrep AI needs the Supabase build. Use another provider in Settings.');
@@ -858,7 +873,10 @@ async function callSkyPrepAi(config: AiConfig, options: CallOptions): Promise<st
       timeoutMs: options.timeoutMs,
     },
   });
-  if (error) throw new Error(error.message || 'SkyPrep AI proxy failed.');
+  if (error) {
+    const detail = await proxyErrorDetail(error);
+    throw new Error(detail || error.message || 'SkyPrep AI proxy failed.');
+  }
   const result = data as { text?: string; error?: string } | null;
   if (!result?.text) throw new Error(result?.error || 'SkyPrep AI returned an empty response.');
   return result.text;
