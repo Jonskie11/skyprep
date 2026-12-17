@@ -22,7 +22,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh downloads/SkyPrep-20261218b.apk
-          ls -lh downloads/SkyPrep-Web-20261218a.zip
+          ls -lh downloads/SkyPrep-Web-20261218b.zip
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
@@ -35,5 +35,5 @@ jobs:
             The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
           files: |
             downloads/SkyPrep-20261218b.apk
-            downloads/SkyPrep-Web-20261218a.zip
+            downloads/SkyPrep-Web-20261218b.zip
           fail_on_unmatched_files: true
