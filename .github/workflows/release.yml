@@ -1,0 +1,46 @@
+name: Publish SkyPrep downloads
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
+      - downloads/SkyPrep-*.apk
+      - downloads/SkyPrep-Web-*.zip
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify release assets
+        run: |
+          set -euo pipefail
+          ls -lh downloads/SkyPrep-20261218e.apk
+          ls -lh downloads/SkyPrep-Web-20261218e.zip
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.16.2
+          name: SkyPrep v1.16.2
+          body: |
+            SkyPrep v1.16.2 improves cloud study sources and AI question generation.
+
+            - Google Drive now connects through Supabase OAuth with the `drive.file` scope, so study files can be imported directly.
+            - Library now supports custom TOS and exam coverage for subjects outside the built-in board blueprint.
+            - AI question generation now retries without Google Search when the online-search quota is exhausted, then falls back through additional models before using the local subject generator.
+            - Online board search now uses smaller search batches and falls back to fresh AI-written questions if a search request times out, instead of showing a video-analysis timeout error.
+            - The AI proxy now retries a timed-out search without Google Search and returns usable questions even to older installed app versions.
+            - The SkyPrep AI proxy and text-to-speech function were redeployed with the same fallback behavior.
+
+            The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
+          files: |
+            downloads/SkyPrep-20261218e.apk
+            downloads/SkyPrep-Web-20261218e.zip
+          fail_on_unmatched_files: true
