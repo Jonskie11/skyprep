@@ -1,4 +1,4 @@
-import{o as fe}from"./jszip.min-D4RW7ldr.js";import"./index-F-FO0P3I.js";import"./jszip.min-Cu78UQWk.js";import"./_commonjs-dynamic-modules-TDtrdbi3.js";/*
+import{o as fe}from"./jszip.min-COsKHBTu.js";import"./index-B8ztbK7Z.js";import"./jszip.min-Dv5EAbdP.js";import"./_commonjs-dynamic-modules-TDtrdbi3.js";/*
  * @license
  * docx-preview <https://github.com/VolodymyrBaydalka/docxjs>
  * Released under Apache License 2.0  <https://github.com/VolodymyrBaydalka/docxjs/blob/master/LICENSE>
