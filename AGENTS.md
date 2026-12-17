@@ -99,17 +99,17 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 
 ### Permanent GitHub Pages deployment (2026-12-16)
 
-- Public app: `https://jonskie11.github.io/skyprep/`; SkyChat: `https://jonskie11.github.io/skyprep/skychat/`; downloads: `https://jonskie11.github.io/skyprep/downloads/`.
-- Source for the deployed site is the compiled `dist/` (excluding `downloads/`) pushed to `Jonskie11/skyprep` on `main`; GitHub Pages serves `main` at `/`. The repo is public but contains no source, `.env`, or secrets.
-- Large installers are GitHub Release assets under tag `v1.14.1`; the Pages download page links to those URLs instead of local files. The APK and desktop builds were rebuilt with `VITE_SKYCHAT_URL` and `VITE_SKYCHAT_AUTH_URL` set to `https://jonskie11.github.io/skyprep/skychat` so packaged auth uses the permanent Pages host, not work-1.
+- Public app: `https://sky-prep.github.io/skyprep/`; SkyChat: `https://sky-prep.github.io/skyprep/skychat/`; downloads: `https://sky-prep.github.io/skyprep/downloads/`.
+- Source for the deployed site is the compiled `dist/` (excluding `downloads/`) pushed to `Sky-Prep/skyprep` on `main`; GitHub Pages serves `main` at `/`. The repo is public but contains no source, `.env`, or secrets.
+- Large installers are GitHub Release assets under tag `v1.14.1`; the Pages download page links to those URLs instead of local files. The APK and desktop builds were rebuilt with `VITE_SKYCHAT_URL` and `VITE_SKYCHAT_AUTH_URL` set to `https://sky-prep.github.io/skyprep/skychat` so packaged auth uses the permanent Pages host, not work-1.
 - A repo-scoped deploy key is used for pushes; do not add it to the repository. Future updates: rebuild, copy `dist` without `downloads`, update `downloads/index.html` links, commit, push, then re-upload release assets if versions change.
 - The app is built with relative asset paths and a scope-aware service worker, so it works from the `/skyprep/` subpath. Keep `base: './'` and `start_url`/`scope` relative when rebuilding.
-- Google OAuth currently passes `redirect_to=https://jonskie11.github.io/skyprep/` through Supabase. If sign-in returns to the old work-1 host, add the Pages URL and `/skyprep/**` to Supabase Auth URL Configuration.
+- Google OAuth currently passes `redirect_to=https://sky-prep.github.io/skyprep/` through Supabase. If sign-in returns to the old work-1 host, add the Pages URL and `/skyprep/**` to Supabase Auth URL Configuration.
 
 ### Shared SkyChat sign-in (2026-12-17)
 
 - SkyPrep and SkyChat use the same Supabase project but originally used different Supabase storage keys (`skyprep.supabase` vs `skychat.supabase`), so opening SkyChat in its own tab looked signed out. SkyChat now uses `skyprep.supabase`, and its `App.jsx` bootstraps from `skyprep.skychat.session` when opened directly. The iframe handoff also passes the refresh token.
-- If sign-in appears stale after a deploy, open `https://jonskie11.github.io/skyprep/?reset` once to unregister the service worker and clear caches, then sign in again. The shell cache is now `skyprep-shell-v25`.
+- If sign-in appears stale after a deploy, open `https://sky-prep.github.io/skyprep/?reset` once to unregister the service worker and clear caches, then sign in again. The shell cache is now `skyprep-shell-v25`.
 - A PWA installed to the home screen and a normal browser tab can have separate storage. Sign in inside the surface where SkyChat is opened, or use the SkyChat item inside SkyPrep.
 
 ### AI study buddy attachments (2026-12-17)
