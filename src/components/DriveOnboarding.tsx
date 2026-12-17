@@ -107,8 +107,7 @@ export function DriveOnboarding() {
       } else {
         popupRef.current = window.open(url, 'skyprep-drive', 'popup=yes,width=520,height=720');
         if (!popupRef.current) {
-          setError('Allow popups for SkyPrep, then try again.');
-          setBusy(false);
+          window.location.href = url;
           return;
         }
       }
