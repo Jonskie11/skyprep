@@ -91,6 +91,8 @@ export function VideoReview() {
   const hiddenDuringTranscribeRef = useRef(false);
   const retryCountRef = useRef(0);
   const videoId = youtubeVideoId(url);
+  const libraryVideo = (state.videos ?? []).find((video) => video.videoId === videoId);
+  const videoTitle = libraryVideo?.title?.trim() || `YouTube review · ${videoId || 'video'}`;
   const subject = active.find((item) => item.id === subjectId);
   const config: AiConfig = useMemo(
     () => ({
@@ -250,7 +252,7 @@ export function VideoReview() {
           generated = await generateQuestionsWithAi({
             config,
             text: transcript,
-            title: `YouTube review · ${videoId || 'video'}`,
+            title: videoTitle,
             subject: subject.name,
             maxQuestions: count,
             difficulty,
@@ -263,7 +265,7 @@ export function VideoReview() {
           generated = await generateQuestionsWithAi({
             config,
             text: transcript,
-            title: `YouTube review · ${videoId || 'video'}`,
+            title: videoTitle,
             subject: subject.name,
             maxQuestions: count,
             difficulty,
@@ -296,7 +298,7 @@ export function VideoReview() {
       setDraftSource({
         sourceId,
         subjectId: subject.id,
-        title: `YouTube review · ${videoId || 'video'}`,
+        title: videoTitle,
         transcript,
         createdAt: now,
       });
@@ -335,6 +337,7 @@ export function VideoReview() {
         type: 'source/update',
         id: draftSource.sourceId,
         patch: {
+          title: draftSource.title,
           text: draftSource.transcript,
           generatedCount: existing.generatedCount + draftQuestions.length,
           wordCount: wordCount(draftSource.transcript),
@@ -346,7 +349,7 @@ export function VideoReview() {
         id: draftSource.sourceId,
         subjectId: draftSource.subjectId,
         title: draftSource.title,
-        author: 'YouTube',
+        author: libraryVideo?.channel || 'YouTube',
         kind: 'notes',
         fileName: url,
         text: draftSource.transcript,

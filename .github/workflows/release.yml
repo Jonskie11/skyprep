@@ -21,19 +21,19 @@ jobs:
       - name: Verify release assets
         run: |
           set -euo pipefail
-          ls -lh downloads/SkyPrep-20261218c.apk
-          ls -lh downloads/SkyPrep-Web-20261218c.zip
+          ls -lh downloads/SkyPrep-20261218d.apk
+          ls -lh downloads/SkyPrep-Web-20261218d.zip
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.15.0
-          name: SkyPrep v1.15.0
+          tag_name: v1.15.1
+          name: SkyPrep v1.15.1
           body: |
-            SkyPrep v1.15.0 fixes the custom question count field and makes video transcription more reliable. Video questions now use the Gemini model selected in Settings, retry when a model rejects video metadata, and fall back through the current model list.
+            SkyPrep v1.15.1 lets you rename any saved video directly in the video library. Generated question sets now use that custom video title instead of a generic “YouTube review” label.
 
             The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
           files: |
-            downloads/SkyPrep-20261218c.apk
-            downloads/SkyPrep-Web-20261218c.zip
+            downloads/SkyPrep-20261218d.apk
+            downloads/SkyPrep-Web-20261218d.zip
           fail_on_unmatched_files: true

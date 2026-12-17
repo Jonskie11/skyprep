@@ -2,15 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
+  Check,
   ExternalLink,
   Film,
   Heart,
   Loader2,
+  Pencil,
   Play,
   Plus,
   Search,
   Sparkles,
   Trash2,
+  X,
   Youtube,
 } from 'lucide-react';
 import { useApp } from '../store/store';
@@ -40,6 +43,8 @@ export function VideoLibrary() {
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
 
   const videos = state.videos ?? [];
   const selected = videos.find((video) => video.id === selectedId) ?? null;
@@ -56,7 +61,9 @@ export function VideoLibrary() {
 
   useEffect(() => {
     setNoteDraft(selected?.notes ?? '');
-  }, [selected?.id, selected?.notes]);
+    setEditingTitle(false);
+    setTitleDraft(selected?.title ?? '');
+  }, [selected?.id, selected?.notes, selected?.title]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -143,6 +150,28 @@ export function VideoLibrary() {
     }
   };
 
+  const saveVideoTitle = () => {
+    if (!selected) return;
+    const next = titleDraft.trim();
+    if (!next) {
+      setTitleDraft(selected.title);
+      setEditingTitle(false);
+      return;
+    }
+    if (next === selected.title) {
+      setEditingTitle(false);
+      return;
+    }
+    dispatch({ type: 'video/update', id: selected.id, patch: { title: next } });
+    for (const source of state.sources) {
+      if (source.fileName === selected.url && source.author === 'YouTube') {
+        dispatch({ type: 'source/update', id: source.id, patch: { title: next } });
+      }
+    }
+    setEditingTitle(false);
+    toast({ title: 'Video renamed', message: `Saved as “${next}”.`, tone: 'good' });
+  };
+
   const removeVideo = (video: VideoItem) => {
     if (!window.confirm(`Remove “${video.title}” from your video library?`)) return;
     dispatch({ type: 'video/delete', id: video.id });
@@ -192,7 +221,55 @@ export function VideoLibrary() {
               <div className="row between row-wrap gap-12">
                 <div className="stack stack-1">
                   <div className="eyebrow">{subjectName(selected.subjectId)}</div>
-                  <h2 className="video-player-title">{selected.title}</h2>
+                  {editingTitle ? (
+                    <div className="row row-wrap gap-6" style={{ alignItems: 'center' }}>
+                      <input
+                        className="input"
+                        style={{ minWidth: 220, flex: 1 }}
+                        value={titleDraft}
+                        autoFocus
+                        aria-label="Video title"
+                        onChange={(event) => setTitleDraft(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') saveVideoTitle();
+                          if (event.key === 'Escape') {
+                            setTitleDraft(selected.title);
+                            setEditingTitle(false);
+                          }
+                        }}
+                      />
+                      <button type="button" className="icon-btn" title="Save title" onClick={saveVideoTitle}>
+                        <Check size={17} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Cancel rename"
+                        onClick={() => {
+                          setTitleDraft(selected.title);
+                          setEditingTitle(false);
+                        }}
+                      >
+                        <X size={17} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="row row-wrap gap-6" style={{ alignItems: 'center' }}>
+                      <h2 className="video-player-title">{selected.title}</h2>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Rename video"
+                        aria-label="Rename video"
+                        onClick={() => {
+                          setTitleDraft(selected.title);
+                          setEditingTitle(true);
+                        }}
+                      >
+                        <Pencil size={15} />
+                      </button>
+                    </div>
+                  )}
                   <div className="small muted">
                     {selected.channel || 'YouTube'} · added {formatDate(selected.createdAt)}
                     {selected.watchCount ? ` · watched ${selected.watchCount}×` : ''}
