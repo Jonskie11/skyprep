@@ -67,11 +67,16 @@ export function VideoReview() {
       : ''
   );
   const [error, setError] = useState('');
-  const [elapsed, setElapsed] = useState(0);
+  const [elapsed, setElapsed] = useState(() =>
+    initialDraft?.startedAt ? Math.max(0, Math.floor((Date.now() - initialDraft.startedAt) / 1000)) : 0
+  );
   const startedAtRef = useRef<number | null>(
     initialDraft?.status === 'running' ? initialDraft.startedAt : null
   );
   const resumedRef = useRef(false);
+  const hydratedRef = useRef(false);
+  const hiddenDuringTranscribeRef = useRef(false);
+  const retryCountRef = useRef(0);
   const videoId = youtubeVideoId(url);
   const subject = active.find((item) => item.id === subjectId);
   const config: AiConfig = useMemo(
@@ -87,13 +92,13 @@ export function VideoReview() {
   const canTranscribe = aiReady && (config.provider === 'gemini' || config.provider === 'skyprep');
 
   useEffect(() => {
-    if (busy !== 'transcribe') {
+    if (!startedAtRef.current) {
       setElapsed(0);
       return;
     }
-    const started = startedAtRef.current ?? Date.now();
-    startedAtRef.current = started;
+    const started = startedAtRef.current;
     setElapsed(Math.floor((Date.now() - started) / 1000));
+    if (busy !== 'transcribe') return;
     const timer = window.setInterval(() => {
       setElapsed(Math.floor((Date.now() - started) / 1000));
     }, 1000);
@@ -101,6 +106,10 @@ export function VideoReview() {
   }, [busy]);
 
   useEffect(() => {
+    if (!hydratedRef.current) {
+      hydratedRef.current = true;
+      return;
+    }
     saveVideoDraft({
       url,
       transcript,
@@ -118,7 +127,10 @@ export function VideoReview() {
       setError('Connect SkyPrep AI or Gemini in Settings, or paste a transcript below and generate from it.');
       return;
     }
-    if (!resume || !startedAtRef.current) startedAtRef.current = Date.now();
+    if (!resume || !startedAtRef.current) {
+      startedAtRef.current = Date.now();
+      retryCountRef.current = 0;
+    }
     setBusy('transcribe');
     setError('');
     setStep('SkyPrep AI is watching the video and writing a study transcript…');
@@ -127,6 +139,7 @@ export function VideoReview() {
       setTranscript(text);
       setStep(`Transcript ready · ${wordCount(text).toLocaleString()} words. Review it, then generate questions.`);
       startedAtRef.current = null;
+      retryCountRef.current = 0;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The video could not be transcribed.');
       setStep('');
@@ -136,17 +149,52 @@ export function VideoReview() {
   };
 
   useEffect(() => {
-    const retryAfterBackground = () => {
-      if (document.visibilityState !== 'visible' || busy || !error || !videoId || !aiReady) return;
-      if (!/failed to send|failed to fetch|network|abort|interrupted|load failed|timed out|timeout/i.test(error)) return;
-      void transcribe(true);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && busy === 'transcribe') {
+        hiddenDuringTranscribeRef.current = true;
+        return;
+      }
+      if (
+        document.visibilityState === 'visible' &&
+        hiddenDuringTranscribeRef.current &&
+        !busy &&
+        startedAtRef.current &&
+        !transcript &&
+        aiReady &&
+        videoId
+      ) {
+        hiddenDuringTranscribeRef.current = false;
+        void transcribe(true);
+      }
     };
-    document.addEventListener('visibilitychange', retryAfterBackground);
-    return () => document.removeEventListener('visibilitychange', retryAfterBackground);
-  }, [aiReady, busy, error, videoId, url, config]);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onVisibilityChange);
+    window.addEventListener('focus', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onVisibilityChange);
+      window.removeEventListener('focus', onVisibilityChange);
+    };
+  }, [aiReady, busy, transcript, videoId, url, config]);
 
   useEffect(() => {
-    if (resumedRef.current || !initialDraft || initialDraft.status !== 'running') return;
+    if (busy || !hiddenDuringTranscribeRef.current || !startedAtRef.current || transcript || !aiReady || !videoId) return;
+    hiddenDuringTranscribeRef.current = false;
+    void transcribe(true);
+  }, [aiReady, busy, transcript, videoId, url, config]);
+
+  useEffect(() => {
+    if (busy || !error || !startedAtRef.current || transcript || !aiReady || !videoId) return;
+    if (!/failed to send|failed to fetch|network|abort|interrupted|load failed|timed out|timeout/i.test(error)) return;
+    if (retryCountRef.current >= 2) return;
+    retryCountRef.current += 1;
+    const timer = window.setTimeout(() => void transcribe(true), 600);
+    return () => window.clearTimeout(timer);
+  }, [aiReady, busy, error, transcript, videoId, url, config]);
+
+  useEffect(() => {
+    if (resumedRef.current || !initialDraft || !initialDraft.startedAt) return;
+    if (initialDraft.status !== 'running' && initialDraft.status !== 'error') return;
     if (initialDraft.url !== url || Date.now() - initialDraft.startedAt > 10 * 60 * 1000) return;
     resumedRef.current = true;
     if (aiReady && videoId) {
