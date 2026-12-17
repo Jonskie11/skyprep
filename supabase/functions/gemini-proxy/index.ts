@@ -36,6 +36,7 @@ interface ProxyBody {
   videoUrl?: string;
   timeoutMs?: number;
   listModels?: boolean;
+  transcriptOnly?: boolean;
 }
 
 function response(body: unknown, status = 200): Response {
@@ -78,6 +79,110 @@ function geminiContents(body: ProxyBody) {
       }
       return { role: message.role === 'assistant' ? 'model' : 'user', parts };
     });
+}
+
+function youtubeVideoId(value: string): string {
+  const input = value.trim();
+  if (!input) return '';
+  try {
+    const parsed = new URL(input);
+    if (parsed.hostname === 'youtu.be') return parsed.pathname.replace(/^\//, '').split('/')[0] ?? '';
+    if (parsed.hostname.endsWith('youtube.com') || parsed.hostname.endsWith('youtube-nocookie.com')) {
+      const fromQuery = parsed.searchParams.get('v');
+      if (fromQuery) return fromQuery;
+      const match = parsed.pathname.match(/\/(?:embed|shorts|live)\/([^/?#]+)/);
+      if (match) return match[1];
+    }
+  } catch {
+    // Not a URL; fall through to the plain-ID check.
+  }
+  return /^[a-zA-Z0-9_-]{11}$/.test(input) ? input : '';
+}
+
+function decodeEntities(value: string): string {
+  return value
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
+}
+
+interface CaptionResult {
+  text: string;
+  title: string;
+}
+
+async function youtubeCaptions(videoId: string): Promise<CaptionResult> {
+  const userAgent =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+  const watch = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=en`, {
+    headers: { 'User-Agent': userAgent, 'Accept-Language': 'en-US,en;q=0.9' },
+  });
+  if (!watch.ok) throw new Error('YouTube did not return this video.');
+  const html = await watch.text();
+  const visitorData = html.match(/"VISITOR_DATA":"([^"]+)"/)?.[1] ?? '';
+  const player = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-YouTube-Client-Name': '101',
+      'X-YouTube-Client-Version': '1.02',
+      'X-Goog-Visitor-Id': visitorData,
+      'User-Agent': userAgent,
+    },
+    body: JSON.stringify({
+      context: {
+        client: {
+          clientName: 'VISIONOS',
+          clientVersion: '1.02',
+          deviceMake: 'Apple',
+          deviceModel: 'RealityDevice17,1',
+          userAgent,
+          osName: 'visionOS',
+          osVersion: '26.5.23O471',
+          hl: 'en',
+          visitorData,
+        },
+      },
+      videoId,
+    }),
+  });
+  if (!player.ok) throw new Error('YouTube could not load this video.');
+  const data = (await player.json()) as {
+    playabilityStatus?: { status?: string; reason?: string };
+    videoDetails?: { title?: string };
+    captions?: {
+      playerCaptionsTracklistRenderer?: {
+        captionTracks?: Array<{ baseUrl?: string; languageCode?: string; kind?: string }>;
+      };
+    };
+  };
+  if (data.playabilityStatus?.status && data.playabilityStatus.status !== 'OK') {
+    throw new Error(data.playabilityStatus.reason || 'This video is not available.');
+  }
+  const tracks = data.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
+  const track =
+    tracks.find((item) => item.languageCode === 'en' && item.kind !== 'asr') ??
+    tracks.find((item) => item.languageCode?.startsWith('en')) ??
+    tracks[0];
+  if (!track?.baseUrl) return { text: '', title: data.videoDetails?.title ?? '' };
+  const caption = await fetch(`${track.baseUrl}&fmt=json3`, { headers: { 'User-Agent': userAgent } });
+  if (!caption.ok) throw new Error('YouTube did not return captions for this video.');
+  const payload = (await caption.json()) as {
+    events?: Array<{ segs?: Array<{ utf8?: string }> }>;
+  };
+  const text = decodeEntities(
+    (payload.events ?? [])
+      .flatMap((event) => event.segs ?? [])
+      .map((segment) => segment.utf8 ?? '')
+      .join('')
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { text, title: data.videoDetails?.title ?? '' };
 }
 
 async function availableModels(apiKey: string): Promise<string[]> {
@@ -210,6 +315,22 @@ Deno.serve(async (request) => {
       return response({ models: await availableModels(geminiKey) });
     } catch (error) {
       return response({ error: error instanceof Error ? error.message : 'Could not list models.' }, 502);
+    }
+  }
+  if (body.transcriptOnly) {
+    const videoId = youtubeVideoId(String(body.videoUrl ?? ''));
+    if (!videoId) return response({ error: 'Paste a valid YouTube video link.' }, 400);
+    try {
+      const captions = await youtubeCaptions(videoId);
+      if (!captions.text) {
+        return response(
+          { error: 'This video has no captions. SkyPrep can still watch it with AI, but it takes longer.', code: 'NO_CAPTIONS' },
+          422
+        );
+      }
+      return response({ text: captions.text, title: captions.title, model: 'youtube-captions' });
+    } catch (error) {
+      return response({ error: error instanceof Error ? error.message : 'Could not read the video captions.' }, 502);
     }
   }
   if (!Array.isArray(body.messages) || !body.messages.length) {
