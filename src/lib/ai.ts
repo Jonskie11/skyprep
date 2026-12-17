@@ -1710,14 +1710,25 @@ ${boardContext}` : ''}`;
       if (!fallbackUsed && isQuotaError(message)) {
         fallbackUsed = true;
         const remaining = Math.max(1, target - all.length);
-        const fresh = await generateQuestionsForSubjectWithAi({
-          config,
-          subject,
-          topic,
-          maxQuestions: remaining,
-          difficulty,
-          boardContext,
-        });
+        let fresh: GeneratedQuestion[];
+        try {
+          fresh = await generateQuestionsForSubjectWithAi({
+            config,
+            subject,
+            topic,
+            maxQuestions: remaining,
+            difficulty,
+            boardContext,
+          });
+        } catch (fallbackError) {
+          const detail = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+          if (isQuotaError(detail)) {
+            throw new Error(
+              'Online search and the backup model are both out of quota. Wait a minute, or add your own Gemini API key in Settings.'
+            );
+          }
+          throw fallbackError;
+        }
         for (const question of fresh) {
           const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
           if (!key || seen.has(key)) continue;
