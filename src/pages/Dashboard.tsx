@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../store/store';
 import { activitySeries, overview, subjectStats } from '../lib/stats';
-import { pepTalkOfDay, verseOfDay } from '../lib/verses';
+import { devotionFor, pepTalkOfDay, verseOfDay } from '../lib/verses';
 import { attemptScore } from '../lib/selection';
 import { daysUntil, formatDate, formatDuration, greeting, pct, plural } from '../lib/utils';
 import { ActivityBars } from '../components/Charts';
@@ -27,6 +27,7 @@ export function Dashboard() {
   const stats = overview(state);
   const subjects = subjectStats(state).filter((s) => s.subject.active);
   const { verse, index } = verseOfDay();
+  const devotion = devotionFor(verse, index);
   const pep = pepTalkOfDay();
   const days = daysUntil(state.profile.examDate);
   const activity = activitySeries(state, 7);
@@ -138,6 +139,7 @@ export function Dashboard() {
           <div className="verse-text">“{verse.text}”</div>
           <div className="verse-ref mt-2">{verse.ref} · KJV</div>
           <div className="verse-message">{verse.message}</div>
+          <div className="verse-walk"><strong>Walk with God today:</strong> {devotion.walk}</div>
           <div className="verse-actions">
             <Link to="/daily" className="section-link">
               More daily light <ArrowRight size={13} />

@@ -8,8 +8,12 @@ export function DevotionCard({ verse, index }: { verse: Verse; index: number }) 
   const { state, dispatch } = useApp();
   const dateKey = todayKey();
   const prepared = state.aiDevotions[dateKey];
-  const generated = prepared && prepared.verseRef === verse.ref ? prepared : null;
+  const generated = prepared && prepared.verseRef === verse.ref && prepared.gospel && prepared.walk ? prepared : null;
   const devotion = generated ?? devotionFor(verse, index);
+  const gospel =
+    devotion.gospel ??
+    'The gospel is the ground of this verse: Jesus lived, died, and rose so you can be forgiven, adopted, and brought near to God. Let this truth lead you to worship, not just to try harder.';
+  const walk = devotion.walk ?? devotion.apply;
   const doneToday = state.devotionLog[dateKey] === verse.ref;
   const responseKey = `${dateKey}::${verse.ref}`;
   const response = state.devotionResponses[responseKey];
@@ -21,7 +25,7 @@ export function DevotionCard({ verse, index }: { verse: Verse; index: number }) 
     <>
       <div className="card card-pad devotion-card">
         <SectionHead
-          title="Devotional guide"
+          title="Time with God"
           action={
             generated ? (
               <span className="badge good"><Sparkles size={12} /> AI prepared</span>
@@ -35,27 +39,31 @@ export function DevotionCard({ verse, index }: { verse: Verse; index: number }) 
         <div className="devotion-title">{devotion.title}</div>
         <div className="devotion-steps">
           <div className="devotion-step">
-            <span className="devotion-label">1 · Lessons learned</span>
+            <span className="devotion-label">1 · Who God is</span>
             <p>{devotion.lesson}</p>
           </div>
           <div className="devotion-step">
-            <span className="devotion-label">2 · What can be learned</span>
+            <span className="devotion-label">2 · What this means</span>
             <p>{devotion.learn}</p>
           </div>
           <div className="devotion-step">
-            <span className="devotion-label">3 · Reflect</span>
+            <span className="devotion-label">3 · Grace in Christ</span>
+            <p>{gospel}</p>
+          </div>
+          <div className="devotion-step">
+            <span className="devotion-label">4 · Reflect</span>
             <p>{devotion.reflect}</p>
           </div>
           <div className="devotion-step">
-            <span className="devotion-label">4 · Pray</span>
+            <span className="devotion-label">5 · Pray</span>
             <p>{devotion.pray}</p>
           </div>
           <div className="devotion-step">
-            <span className="devotion-label">5 · How to apply it</span>
-            <p>{devotion.apply}</p>
+            <span className="devotion-label">6 · Walk with God today</span>
+            <p>{walk}</p>
           </div>
           <div className="devotion-step">
-            <span className="devotion-label">6 · Study connection</span>
+            <span className="devotion-label">7 · Study as worship</span>
             <p>{devotion.study}</p>
           </div>
         </div>
@@ -65,7 +73,7 @@ export function DevotionCard({ verse, index }: { verse: Verse; index: number }) 
             id="devotion-response"
             className="textarea"
             style={{ minHeight: 120 }}
-            placeholder="What is God teaching you through this verse? What will you do differently today?"
+            placeholder="What is God teaching you about Himself? What is one way you will draw near to Him today?"
             value={response?.text ?? ''}
             onChange={(event) =>
               dispatch({
@@ -86,7 +94,7 @@ export function DevotionCard({ verse, index }: { verse: Verse; index: number }) 
         </div>
         <div className="row between row-wrap gap-8">
           <span className="tiny muted">
-            {doneToday ? 'Your devotion is marked for today. Keep going gently.' : 'A few quiet minutes before the books open again.'}
+            {doneToday ? 'Your time with God is marked for today. Keep walking with Him.' : 'A few quiet minutes with God before the books open again.'}
           </span>
           <button
             type="button"

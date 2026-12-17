@@ -65,8 +65,11 @@ export function Daily() {
       return { date: dateKey, verse: daily.verse, local: devotionFor(daily.verse, daily.index) };
     });
   }, []);
-  const aiMissingDays = planDays.filter((day) => !state.aiDevotions[day.date]);
-  const preparedDays = planDays.length;
+  const aiMissingDays = planDays.filter((day) => {
+    const prepared = state.aiDevotions[day.date];
+    return !prepared || !prepared.gospel || !prepared.walk;
+  });
+  const preparedDays = planDays.length - aiMissingDays.length;
 
   const preparePlan = useCallback(async () => {
     if (!aiReady || preparingPlan || !aiMissingDays.length) return;
@@ -124,10 +127,10 @@ export function Daily() {
       <div className="page-head">
         <div className="titles">
           <div className="eyebrow">Daily light</div>
-          <h1 className="page-title">A verse, a breath, and a reason to keep going</h1>
+          <h1 className="page-title">A verse, a breath, and a deeper walk with God</h1>
           <p className="page-sub">
-            {formatDate(new Date(), { weekday: 'long', month: 'long', day: 'numeric' })} · A small pause before
-            the books open again.
+            {formatDate(new Date(), { weekday: 'long', month: 'long', day: 'numeric' })} · A quiet pause to meet
+            God before the books open again.
           </p>
         </div>
         <div className="page-actions">
@@ -211,8 +214,9 @@ export function Daily() {
               </button>
             </div>
             <p className="small muted mt-2">
-              Every day for the next 10 days has a short devotional — a lesson, reflection, prayer, and study
-              application. When on-device AI is enabled, SkyPrep can make the wording even more personal.
+              Every day for the next 10 days has a short devotional — who God is, the gospel, reflection, prayer,
+              a faith step, and a way to offer study as worship. When AI is enabled, SkyPrep can make the wording
+              even more personal.
             </p>
             {planError && (
               <div className="banner warn mt-2">

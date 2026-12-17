@@ -41,6 +41,8 @@ describe('daily content', () => {
       expect(devotion.pray).toContain(verse.ref);
       expect(devotion.lesson.length).toBeGreaterThan(10);
       expect(devotion.learn.length).toBeGreaterThan(30);
+      expect(devotion.gospel?.length).toBeGreaterThan(60);
+      expect(devotion.walk?.length).toBeGreaterThan(30);
       expect(devotion.apply.length).toBeGreaterThan(40);
       expect(devotion.study).toContain(verse.ref);
     }

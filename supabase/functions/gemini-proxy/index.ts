@@ -220,7 +220,16 @@ async function availableModels(apiKey: string): Promise<string[]> {
     return modelCache.models;
   }
   try {
-    const upstream = await fetch(`${GEMINI_URL}/models?key=${encodeURIComponent(apiKey)}&pageSize=1000`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    let upstream: Response;
+    try {
+      upstream = await fetch(`${GEMINI_URL}/models?key=${encodeURIComponent(apiKey)}&pageSize=1000`, {
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     if (!upstream.ok) return [];
     const data = (await upstream.json()) as {
       models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;

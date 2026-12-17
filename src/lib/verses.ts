@@ -284,9 +284,11 @@ export interface Devotion {
   title: string;
   lesson: string;
   learn: string;
+  gospel?: string;
   reflect: string;
   pray: string;
   apply: string;
+  walk?: string;
   study: string;
 }
 
@@ -505,18 +507,42 @@ const DEVOTIONAL_LESSONS: Record<string, DevotionLesson> = {
 };
 
 const DEVOTION_TITLES = [
-  'Strength for the next page',
-  'A quiet place to begin',
-  'Courage for the long haul',
-  'Grace for today’s study',
-  'Hold on to hope',
-  'Peace before the books open',
-  'A steady mind',
-  'Keep showing up',
-  'Rest is part of the plan',
+  'A deeper yes to God',
+  'Rooted in His love',
+  'Grace for the waiting',
+  'A heart that trusts',
+  'Near to the Father',
+  'Strength for the soul',
+  'Peace that holds',
+  'Faithful in small things',
+  'Rest in His presence',
   'You are not alone',
-  'Small steps, faithful God',
-  'Renew, then rise',
+  'Walking with God',
+  'Renewed by grace',
+];
+
+const GOSPEL_NOTES = [
+  'The gospel is not a call to try harder; it is the announcement that Jesus has done for you what you could not do. He lived the life you could not live, died the death you deserved, and rose so you could be forgiven and brought near to God.',
+  'Jesus is the true Shepherd who lays down His life for His sheep. Because He knows you by name, you can follow Him without fear.',
+  'On the cross, Jesus took the weight of sin and shame. The Father’s welcome is not earned by your performance; it is given through Christ.',
+  'The Spirit who raised Jesus from the dead lives in you. You are not alone in this season; He is forming the character of Christ in you.',
+  'The gospel says you are loved before you are useful. In Christ, your worth is secure, so you can obey from gratitude rather than fear.',
+  'Jesus is the Mediator who brings you to the Father. Because of Him, you can come boldly to God with your fears, failures, and hopes.',
+];
+
+const FAITH_PRACTICES = [
+  'Set aside five minutes to thank God for who He is before you ask Him for anything.',
+  'Pray for one person who needs encouragement today, then send them a kind message.',
+  'Read the verses around this passage slowly and write down one thing they reveal about God.',
+  'Confess one worry or sin to God, receive His forgiveness, and ask Him to fill you with peace.',
+  'Sing or listen to one worship song and let the truth of this verse settle in your heart.',
+  'Ask God to search your heart; write down what He brings to mind and surrender it to Him.',
+  'Memorize the first phrase of this verse and carry it into your day.',
+  'Spend ten minutes in silence with God — no books, no phone — simply enjoying His presence.',
+  'Thank God for one way He has been faithful to you this week, and tell someone about it.',
+  'Pray for the people you will serve in your future work, that you would love them well.',
+  'Ask God to help you love Him with your mind as you study, and offer your attention to Him.',
+  'Rest intentionally for a few minutes as an act of trust in God’s care, then return refreshed.',
 ];
 
 export function devotionFor(verse: Verse, index: number): Devotion {
@@ -529,10 +555,12 @@ export function devotionFor(verse: Verse, index: number): Devotion {
     title: DEVOTION_TITLES[index % DEVOTION_TITLES.length],
     lesson: extra.lesson,
     learn: extra.learn,
-    reflect: verse.message,
-    pray: `Father, thank You for the truth in ${verse.ref}. Quiet the noise around me and help me receive Your encouragement today. Give me focus for the study ahead, humility to learn, and grace to rest when I need it. Amen.`,
+    gospel: GOSPEL_NOTES[index % GOSPEL_NOTES.length],
+    reflect: `${verse.message} What does this reveal about God, and what is one way you can draw near to Him today?`,
+    pray: `Father, You are holy, good, and near. Thank You for revealing Yourself in ${verse.ref} and for making a way for me to know You through Jesus. Help me receive Your grace, love You with my whole heart, and walk with You today. Guard me from making study an idol or my performance my identity. Teach me to delight in You, listen to Your Spirit, and love the people around me. In Jesus’ name, Amen.`,
     apply: extra.apply,
-    study: `Before your next 25-minute study block, read ${verse.ref} once more. Choose one subject or one weak topic, set a timer, and offer that focused block as your response to this verse.`,
+    walk: FAITH_PRACTICES[index % FAITH_PRACTICES.length],
+    study: `Let your next 25-minute study block be an act of worship. Read ${verse.ref} once more, choose one weak topic, and offer your attention to God — not to earn His love, but because you already have it in Christ.`,
   };
 }
 

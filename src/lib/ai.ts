@@ -1168,9 +1168,11 @@ export interface GeneratedDevotion {
   title: string;
   lesson: string;
   learn: string;
+  gospel: string;
   reflect: string;
   pray: string;
   apply: string;
+  walk: string;
   study: string;
 }
 
@@ -1186,22 +1188,24 @@ export async function generateDevotionsWithAi({
   if (!days.length) return [];
   if (!isAiConfigured(config)) throw new Error('Connect an AI provider in Settings first.');
 
-  const prompt = `You are SkyPrep's devotional writer for a student preparing for a Psychology board exam and CHRA certification.
-Write a ${days.length}-day devotional plan, one entry per date below. Each entry must be warm, grounded, and practical.
+  const prompt = `You are SkyPrep's Christian devotional writer for a student preparing for a Psychology board exam and CHRA certification.
+Write a ${days.length}-day devotional plan, one entry per date below. The purpose is to help the student know God, love Jesus,
+and walk with the Holy Spirit — not merely to pass an exam. Each entry must be warm, grounded, worshipful, and practical.
 Use the supplied King James Version verse and do not invent or alter Scripture. The student may be tired, anxious, or
-discouraged, so speak with hope without being sentimental or preachy. Tie each day's application to a small, concrete
-study action. Keep every section to 1–3 sentences.
+discouraged, so speak with hope without being sentimental or preachy. Keep every section to 1–3 sentences.
 
 For every day return exactly these fields:
 - date: copy the supplied date
 - verseRef: copy the supplied reference
 - title: a short devotional title (3–7 words)
-- lesson: the biblical lesson in one clear sentence
+- lesson: who God is and what this passage reveals about His character
 - learn: what the passage means in context, simply explained
-- reflect: a gentle reflection question or observation for the student
-- pray: a short first-person prayer
+- gospel: how this passage points to Jesus and the good news; if it is wisdom or command, show how Christ fulfills it and enables obedience
+- reflect: a personal question that helps the student respond to God, not only to the exam
+- pray: a first-person prayer with adoration, thanksgiving, confession, and surrender
 - apply: one practical action for today
-- study: one specific way to connect the verse to board-exam preparation
+- walk: one relational step with God today — worship, prayer, confession, thanksgiving, Scripture memory, service, obedience, or rest — not study
+- study: one specific way to offer board-exam preparation to God as worship, without making performance an idol
 
 Return a JSON array only, one object per day, in the same order as the days below. No markdown and no commentary.
 ${context ? `Student context:\n${truncate(context, 3000)}` : ''}
@@ -1259,14 +1263,22 @@ ${days
       title: field('title') || `A word for ${day.date}`,
       lesson: field('lesson') || day.message,
       learn: field('learn') || 'God’s word speaks into ordinary, faithful steps.',
-      reflect: field('reflect') || day.message,
+      gospel:
+        field('gospel') ||
+        'Jesus lived, died, and rose so you can be forgiven, adopted, and brought near to God. This verse is a promise to live from, not a burden to earn.',
+      reflect:
+        field('reflect') ||
+        `${day.message} What does this reveal about God, and what is one way you can draw near to Him today?`,
       pray:
         field('pray') ||
-        `Father, thank You for the truth in ${day.verseRef}. Give me focus, humility, and grace for today. Amen.`,
+        `Father, You are holy and near. Thank You for revealing Yourself in ${day.verseRef} and for making a way for me to know You through Jesus. Help me receive Your grace, love You with my whole heart, and walk with You today. In Jesus’ name, Amen.`,
       apply: field('apply') || 'Choose one small study action and do it before your next break.',
+      walk:
+        field('walk') ||
+        'Set aside five minutes to thank God for who He is before you ask Him for anything.',
       study:
         field('study') ||
-        `Read ${day.verseRef} before your next study block, then give one weak topic a focused 25 minutes.`,
+        `Let your next study block be an act of worship. Read ${day.verseRef} once more, choose one weak topic, and offer your attention to God — not to earn His love, but because you already have it in Christ.`,
     };
   });
 }
