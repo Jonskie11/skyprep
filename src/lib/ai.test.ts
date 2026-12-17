@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   chatWithAi,
+  extractQuestionsFromTranscript,
   generateDevotionsWithAi,
   generateQuestionsForSubjectWithAi,
   generateQuestionsWithAi,
@@ -526,5 +527,22 @@ describe('AI devotional plan', () => {
     };
     expect(request.contents[0].parts[0].text).toContain('2026-12-09');
     expect(request.contents[0].parts[0].text).toContain('Philippians 4:13');
+  });
+});
+describe('video transcript extraction', () => {
+  it('copies every question and answer from a review transcript', () => {
+    const transcript = Array.from(
+      { length: 100 },
+      (_, index) =>
+        `Question ${index + 1}. Stem ${index + 1}? A, alpha. B, beta. C, gamma. D, delta. The answer is B, beta. Beta explanation ${index + 1}.`
+    ).join(' ');
+
+    const questions = extractQuestionsFromTranscript(transcript, 100);
+
+    expect(questions).toHaveLength(100);
+    expect(questions[0].stem).toBe('Stem 1?');
+    expect(questions[0].choices).toEqual(['alpha', 'beta', 'gamma', 'delta']);
+    expect(questions[0].answer).toBe(1);
+    expect(questions[99].stem).toBe('Stem 100?');
   });
 });

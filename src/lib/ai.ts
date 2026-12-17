@@ -1563,6 +1563,70 @@ ${boardContext}` : ''}`;
   return { questions: all.slice(0, target), sources: sources.slice(0, 12) };
 }
 
+export function extractQuestionsFromTranscript(text: string, maxQuestions: number): GeneratedQuestion[] {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  const labels = [...normalized.matchAll(/\bQuestion\s+(?:\d+|[a-z]+)\s*[.:]?\s*/gi)];
+  const questions: GeneratedQuestion[] = [];
+  const seen = new Set<string>();
+
+  for (let index = 0; index < labels.length; index += 1) {
+    const label = labels[index];
+    const start = (label.index ?? 0) + label[0].length;
+    const end = index + 1 < labels.length ? (labels[index + 1].index ?? normalized.length) : normalized.length;
+    const segment = normalized.slice(start, end).trim();
+    if (!segment) continue;
+
+    const choices = [...segment.matchAll(/(?:^|[.!?]\s+)([A-D])\s*[.,)]\s*/g)].slice(0, 4);
+    if (choices.length !== 4) continue;
+    const choiceStart = choices[0].index ?? 0;
+    const stemEnd = /[.!?]/.test(segment[choiceStart] ?? '') ? choiceStart + 1 : choiceStart;
+    const stem = segment.slice(0, stemEnd).trim();
+    if (!stem) continue;
+
+    const values: string[] = [];
+    for (let choiceIndex = 0; choiceIndex < choices.length; choiceIndex += 1) {
+      const choice = choices[choiceIndex];
+      const valueStart = (choice.index ?? 0) + choice[0].length;
+      const valueEnd =
+        choiceIndex + 1 < choices.length ? (choices[choiceIndex + 1].index ?? segment.length) : segment.length;
+      const value = segment
+        .slice(valueStart, valueEnd)
+        .split(/\s+(?:The\s+)?(?:correct\s+)?answer\s*(?:is|:)/i)[0]
+        .trim()
+        .replace(/^[,.;:\s-]+|[,.;:\s-]+$/g, '');
+      if (!value) break;
+      values.push(value);
+    }
+    if (values.length !== 4) continue;
+
+    const answer = segment.match(/(?:The\s+)?(?:correct\s+)?answer\s*(?:is|:)\s*(?:letter\s*)?([A-D])\b/i);
+    if (!answer) continue;
+    const answerIndex = answer[1].toUpperCase().charCodeAt(0) - 65;
+    const explanation = segment
+      .slice((answer.index ?? 0) + answer[0].length)
+      .trim()
+      .replace(/^[,.;:\s-]+/, '');
+    if (!explanation) continue;
+
+    const key = stem.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    questions.push({
+      type: 'definition',
+      stem,
+      choices: values,
+      answer: answerIndex,
+      explanation,
+      excerpt: stem,
+      difficulty: 'medium',
+      tags: ['video', 'copied'],
+    });
+    if (questions.length >= maxQuestions) break;
+  }
+
+  return questions;
+}
+
 export async function generateQuestionsWithAi({
   config,
   text,
@@ -1582,6 +1646,10 @@ export async function generateQuestionsWithAi({
   boardContext?: string;
   extractQuestions?: boolean;
 }): Promise<GeneratedQuestion[]> {
+  if (extractQuestions) {
+    const copied = extractQuestionsFromTranscript(text, maxQuestions);
+    if (copied.length >= 3) return copied;
+  }
   const chunks = chunkText(text);
   if (!chunks.length) throw new Error('There is not enough readable text to send to the AI.');
   const batchSize = 12;
