@@ -5,5 +5,5 @@ set -euo pipefail
 : "${GEMINI_API_KEY:?Set GEMINI_API_KEY first}"
 PROJECT_REF="${SUPABASE_PROJECT_ID:-hgpvpplcwrpvejkvgbdb}"
 
-npx --yes supabase secrets set "GEMINI_API_KEY=$GEMINI_API_KEY" --project-ref "$PROJECT_REF"
-npx --yes supabase functions deploy gemini-proxy --project-ref "$PROJECT_REF"
+npx --yes supabase@3.6.0 secrets set "GEMINI_API_KEY=$GEMINI_API_KEY" --remote="$PROJECT_REF" --yes
+npx --yes supabase@3.6.0 functions deploy gemini-proxy --remote="$PROJECT_REF" --use-api --yes
