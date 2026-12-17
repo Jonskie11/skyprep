@@ -1,4 +1,5 @@
 import { BUILTIN_VOICES } from './kokoro';
+import { SUPABASE_URL } from './supabase';
 
 export { BUILTIN_VOICES };
 export type TtsEngine = 'edge' | 'builtin' | 'device' | 'clone';
@@ -25,7 +26,7 @@ const STORAGE_KEY = 'skyprep.tts.v1';
 export const DEFAULT_CLONE_URL = 'http://localhost:12003';
 export const DEFAULT_BUILTIN_VOICE = 'af_heart';
 export const DEFAULT_EDGE_VOICE = 'en-US-AriaNeural';
-export const PUBLIC_EDGE_URL = 'https://work-1-uzwhdndjlcgylrkl.prod-runtime.all-hands.dev/edge-tts';
+export const PUBLIC_EDGE_URL = 'https://hgpvpplcwrpvejkvgbdb.supabase.co/functions/v1/edge-tts';
 
 export const EDGE_VOICES: TtsVoice[] = [
   { id: 'en-US-AriaNeural', name: 'Aria · warm American female' },
@@ -59,6 +60,10 @@ function builtinVoice(id: unknown): string {
   return typeof id === 'string' && BUILTIN_VOICES.some((voice) => voice.id === id) ? id : DEFAULT_BUILTIN_VOICE;
 }
 
+function isStaticEdgeUrl(url: string): boolean {
+  return /(?:^|\.)github\.io\/edge-tts\/?$/i.test(url.trim());
+}
+
 export function loadTtsSettings(): TtsSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -86,7 +91,8 @@ export function loadTtsSettings(): TtsSettings {
       engine,
       engineExplicit,
       builtinVoice: builtinVoice(saved.builtinVoice),
-      edgeUrl: typeof saved.edgeUrl === 'string' ? saved.edgeUrl : '',
+      edgeUrl:
+        typeof saved.edgeUrl === 'string' && !isStaticEdgeUrl(saved.edgeUrl) ? saved.edgeUrl : '',
       edgeVoice:
         typeof saved.edgeVoice === 'string' && EDGE_VOICES.some((voice) => voice.id === saved.edgeVoice)
           ? saved.edgeVoice
@@ -124,10 +130,11 @@ function trimBase(url: string): string {
 
 export function edgeBaseUrl(settings: Pick<TtsSettings, 'edgeUrl'>): string {
   const custom = trimBase(settings.edgeUrl);
-  if (custom) return custom;
+  if (custom && !isStaticEdgeUrl(custom)) return custom;
+  if (SUPABASE_URL) return `${trimBase(SUPABASE_URL)}/functions/v1/edge-tts`;
   if (typeof window !== 'undefined') {
     const { protocol, hostname, origin } = window.location;
-    if (protocol === 'http:' || (protocol === 'https:' && hostname !== 'localhost')) {
+    if (protocol === 'http:' && (hostname === 'localhost' || hostname === '127.0.0.1')) {
       return `${origin}/edge-tts`;
     }
   }
