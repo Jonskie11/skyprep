@@ -390,12 +390,28 @@ export function VideoReview() {
             </div>
             <div className="field">
               <label className="label">How many questions?</label>
-              <div className="row row-wrap gap-8">
+              <div className="row row-wrap gap-8" style={{ alignItems: 'center' }}>
                 {COUNTS.map((value) => (
                   <button type="button" key={value} className={`chip ${count === value ? 'active' : ''}`} onClick={() => setCount(value)}>
                     {value}
                   </button>
                 ))}
+                <label className="tiny muted" htmlFor="video-count">Custom</label>
+                <input
+                  id="video-count"
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={100}
+                  inputMode="numeric"
+                  style={{ width: 92 }}
+                  value={count}
+                  onChange={(event) => {
+                    const next = Number(event.target.value);
+                    if (!Number.isFinite(next)) return;
+                    setCount(Math.max(1, Math.min(100, Math.round(next))));
+                  }}
+                />
               </div>
             </div>
             <div className="field">
