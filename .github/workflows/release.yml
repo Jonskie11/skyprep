@@ -21,19 +21,24 @@ jobs:
       - name: Verify release assets
         run: |
           set -euo pipefail
-          ls -lh downloads/SkyPrep-20261218d.apk
-          ls -lh downloads/SkyPrep-Web-20261218d.zip
+          ls -lh downloads/SkyPrep-20261218e.apk
+          ls -lh downloads/SkyPrep-Web-20261218e.zip
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.15.1
-          name: SkyPrep v1.15.1
+          tag_name: v1.16.0
+          name: SkyPrep v1.16.0
           body: |
-            SkyPrep v1.15.1 lets you rename any saved video directly in the video library. Generated question sets now use that custom video title instead of a generic “YouTube review” label.
+            SkyPrep v1.16.0 improves cloud study sources and AI question generation.
+
+            - Google Drive now connects through Supabase OAuth with the `drive.file` scope, so study files can be imported directly.
+            - Library now supports custom TOS and exam coverage for subjects outside the built-in board blueprint.
+            - AI question generation now retries without Google Search when the online-search quota is exhausted, then falls back through additional models before using the local subject generator.
+            - The SkyPrep AI proxy and text-to-speech function were redeployed with the same fallback behavior.
 
             The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
           files: |
-            downloads/SkyPrep-20261218d.apk
-            downloads/SkyPrep-Web-20261218d.zip
+            downloads/SkyPrep-20261218e.apk
+            downloads/SkyPrep-Web-20261218e.zip
           fail_on_unmatched_files: true
