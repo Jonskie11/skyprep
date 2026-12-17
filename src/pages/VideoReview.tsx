@@ -4,6 +4,8 @@ import { AlertTriangle, ArrowLeft, ExternalLink, Loader2, Play, Sparkles, Wand2,
 import { useApp } from '../store/store';
 import { useToast, SectionHead } from '../components/ui';
 import {
+  extractQuestionsFromTranscript,
+  extractQuizFromVideoWithAi,
   generateQuestionsWithAi,
   isAiConfigured,
   transcribeYouTubeWithAi,
@@ -226,16 +228,38 @@ export function VideoReview() {
         : `Writing ${count} fresh board-style questions from the video transcript…`
     );
     try {
-      const generated = await generateQuestionsWithAi({
-        config,
-        text: transcript,
-        title: `YouTube review · ${videoId || 'video'}`,
-        subject: subject.name,
-        maxQuestions: count,
-        difficulty,
-        boardContext: boardContextForSubject(subject.name),
-        extractQuestions: questionMode === 'copy',
-      });
+      let generated =
+        questionMode === 'copy' ? extractQuestionsFromTranscript(transcript, count) : [];
+      if (questionMode === 'copy' && generated.length < Math.min(count, 3)) {
+        setStep('The captions do not include the choices. Reading the quiz from the video…');
+        try {
+          generated = await extractQuizFromVideoWithAi({
+            config,
+            url,
+            subject: subject.name,
+            maxQuestions: count,
+          });
+        } catch {
+          generated = [];
+        }
+      }
+      if (!generated.length) {
+        setStep(
+          questionMode === 'copy'
+            ? `Could not read the choices from the video. Writing ${count} questions from the transcript…`
+            : `Writing ${count} fresh board-style questions from the video transcript…`
+        );
+        generated = await generateQuestionsWithAi({
+          config,
+          text: transcript,
+          title: `YouTube review · ${videoId || 'video'}`,
+          subject: subject.name,
+          maxQuestions: count,
+          difficulty,
+          boardContext: boardContextForSubject(subject.name),
+          extractQuestions: questionMode === 'copy',
+        });
+      }
       if (!generated.length) throw new Error('The AI did not return usable questions from this transcript.');
       const now = new Date().toISOString();
       const sourceId = `src_video_${videoId || uid('video')}`;

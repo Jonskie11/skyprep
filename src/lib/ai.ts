@@ -994,6 +994,51 @@ export async function transcribeYouTubeWithAi({
   return transcript;
 }
 
+export async function extractQuizFromVideoWithAi({
+  config,
+  url,
+  subject,
+  maxQuestions,
+}: {
+  config: AiConfig;
+  url: string;
+  subject: string;
+  maxQuestions: number;
+}): Promise<GeneratedQuestion[]> {
+  if (config.provider !== 'gemini' && config.provider !== 'skyprep') {
+    throw new Error('Reading on-screen choices needs Gemini or SkyPrep AI.');
+  }
+  if (!isAiConfigured(config)) throw new Error('Connect Gemini or SkyPrep AI in Settings first.');
+  const videoId = youtubeVideoId(url);
+  if (!videoId) throw new Error('Paste a valid YouTube video link.');
+  const canonical = `https://www.youtube.com/watch?v=${videoId}`;
+  const target = Math.max(1, Math.min(100, Math.trunc(maxQuestions)));
+  const raw = await callAi(config, {
+    system: 'You are a precise quiz transcriber. Copy what the video shows; do not invent questions.',
+    messages: [
+      {
+        role: 'user',
+        content: `Watch this ${subject} board-review video and copy its quiz exactly.
+For every multiple-choice question shown on screen or read aloud:
+- copy the question stem and all four answer choices exactly as they appear
+- use the correct answer stated in the video
+- copy the explanation the video gives
+- preserve the original question order
+Do not summarize, invent, or rewrite questions. Skip an item only when four choices are not readable.
+Return up to ${target} questions as a JSON array only:
+{"type":"mcq","stem":"...","choices":["...","...","...","..."],"answer":0,"explanation":"...","difficulty":"medium"}
+The answer is a zero-based index into choices.`,
+      },
+    ],
+    videoUrl: canonical,
+    json: true,
+    temperature: 0.1,
+    maxOutputTokens: 32768,
+    timeoutMs: 280_000,
+  });
+  return parseAiQuestions(raw, config.provider, true).slice(0, target);
+}
+
 export async function testAiConnection(config: AiConfig): Promise<string> {
   return callAi(config, {
     system: 'You are a connection test. Reply with the single word OK.',
@@ -1217,7 +1262,7 @@ function choiceKey(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function normalizeAiQuestion(raw: unknown, provider: AiProvider): GeneratedQuestion | null {
+function normalizeAiQuestion(raw: unknown, provider: AiProvider, preserveOrder = false): GeneratedQuestion | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Record<string, unknown>;
   const stem = tidyAiText(String(item.stem ?? item.question ?? item.prompt ?? ''))
@@ -1255,7 +1300,7 @@ function normalizeAiQuestion(raw: unknown, provider: AiProvider): GeneratedQuest
   const explanation = tidyAiText(String(item.explanation ?? item.rationale ?? ''));
   if (explanation.length < 20) return null;
 
-  const randomized = randomizeChoices(choices, answer);
+  const randomized = preserveOrder ? { choices, answer } : randomizeChoices(choices, answer);
   const difficulty: Difficulty = ['easy', 'medium', 'hard'].includes(String(item.difficulty))
     ? (item.difficulty as Difficulty)
     : 'medium';
@@ -1281,7 +1326,7 @@ function normalizeAiQuestion(raw: unknown, provider: AiProvider): GeneratedQuest
   };
 }
 
-function parseAiQuestions(text: string, provider: AiProvider): GeneratedQuestion[] {
+function parseAiQuestions(text: string, provider: AiProvider, preserveOrder = false): GeneratedQuestion[] {
   const cleaned = text
     .replace(/^\s*```(?:json)?/i, '')
     .replace(/```\s*$/i, '')
@@ -1300,7 +1345,7 @@ function parseAiQuestions(text: string, provider: AiProvider): GeneratedQuestion
     : (parsed as { questions?: unknown }).questions;
   if (!Array.isArray(list)) throw new Error('The AI did not return a question list.');
   return list
-    .map((item) => normalizeAiQuestion(item, provider))
+    .map((item) => normalizeAiQuestion(item, provider, preserveOrder))
     .filter((q): q is GeneratedQuestion => q !== null);
 }
 
@@ -1732,7 +1777,7 @@ ${chunk}`;
         maxOutputTokens: 6144,
       });
       let added = 0;
-      for (const question of parseAiQuestions(raw, config.provider)) {
+      for (const question of parseAiQuestions(raw, config.provider, extractQuestions)) {
         const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
         if (!key || seen.has(key)) continue;
         seen.add(key);
