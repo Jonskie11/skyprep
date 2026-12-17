@@ -9,6 +9,7 @@ import {
   mergeGeminiModels,
   rewriteQuestionWithAi,
   tidyAiText,
+  transcribeYouTubeWithAi,
 } from './ai';
 
 afterEach(() => {
@@ -529,6 +530,43 @@ describe('AI devotional plan', () => {
     expect(request.contents[0].parts[0].text).toContain('Philippians 4:13');
   });
 });
+describe('video transcription', () => {
+  it('uses a video-capable Gemini model and retries without the frame-rate hint', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: { message: 'videoMetadata is not supported' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: 'Detailed lecture notes from the video.' }] } }],
+        }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const notes = await transcribeYouTubeWithAi({
+      config: { provider: 'gemini', apiKey: 'test-key', model: 'gemini-3.8-flash' },
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    });
+
+    expect(notes).toBe('Detailed lecture notes from the video.');
+    const first = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)) as {
+      contents: { parts: { fileData?: { fileUri: string }; videoMetadata?: { fps: number } }[] }[];
+    };
+    const retry = JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body)) as {
+      contents: { parts: { fileData?: { fileUri: string }; videoMetadata?: { fps: number } }[] }[];
+    };
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/models/gemini-2.5-flash:generateContent');
+    expect(first.contents[0].parts[0].fileData?.fileUri).toContain('youtube.com/watch?v=dQw4w9WgXcQ');
+    expect(first.contents[0].parts[0].videoMetadata?.fps).toBe(0.5);
+    expect(retry.contents[0].parts[0].videoMetadata).toBeUndefined();
+  });
+});
+
 describe('video transcript extraction', () => {
   it('copies every question and answer from a review transcript', () => {
     const transcript = Array.from(

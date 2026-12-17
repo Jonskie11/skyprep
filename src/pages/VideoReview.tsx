@@ -59,6 +59,7 @@ export function VideoReview() {
     active.some((subject) => subject.id === requestedSubject) ? requestedSubject : active[0]?.id ?? ''
   );
   const [count, setCount] = useState(20);
+  const [countInput, setCountInput] = useState('20');
   const [difficulty, setDifficulty] = useState<Difficulty | 'mixed'>('mixed');
   const [questionMode, setQuestionMode] = useState<'copy' | 'create'>('copy');
   const [transcript, setTranscript] = useState(
@@ -489,7 +490,15 @@ export function VideoReview() {
               <label className="label">How many questions?</label>
               <div className="row row-wrap gap-8" style={{ alignItems: 'center' }}>
                 {COUNTS.map((value) => (
-                  <button type="button" key={value} className={`chip ${count === value ? 'active' : ''}`} onClick={() => setCount(value)}>
+                  <button
+                    type="button"
+                    key={value}
+                    className={`chip ${count === value ? 'active' : ''}`}
+                    onClick={() => {
+                      setCount(value);
+                      setCountInput(String(value));
+                    }}
+                  >
                     {value}
                   </button>
                 ))}
@@ -502,11 +511,20 @@ export function VideoReview() {
                   max={100}
                   inputMode="numeric"
                   style={{ width: 92 }}
-                  value={count}
+                  value={countInput}
                   onChange={(event) => {
-                    const next = Number(event.target.value);
-                    if (!Number.isFinite(next)) return;
-                    setCount(Math.max(1, Math.min(100, Math.round(next))));
+                    const raw = event.target.value;
+                    setCountInput(raw);
+                    const next = Number(raw);
+                    if (raw.trim() && Number.isFinite(next) && next > 0) {
+                      setCount(Math.min(100, Math.round(next)));
+                    }
+                  }}
+                  onBlur={() => {
+                    const next = Number(countInput);
+                    const normalized = Number.isFinite(next) && next > 0 ? Math.min(100, Math.round(next)) : count;
+                    setCount(normalized);
+                    setCountInput(String(normalized));
                   }}
                 />
               </div>

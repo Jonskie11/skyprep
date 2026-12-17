@@ -490,10 +490,13 @@ interface CallOptions {
   videoFps?: number;
   timeoutMs?: number;
   webSearch?: boolean;
+  model?: string;
 }
 
 const GEMINI_TIMEOUT_MS = 45_000;
 const GEMINI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
+// Video understanding is broadly supported by the 2.5 Flash family; newer text-first aliases may ignore YouTube input.
+const VIDEO_GEMINI_MODEL = 'gemini-2.5-flash';
 const GEMINI_WORKING_MODEL_KEY = 'skyprep.gemini.workingModel';
 let geminiModelCache: { key: string; at: number; models: string[] } | null = null;
 
@@ -629,7 +632,7 @@ function geminiContents(messages: AiMessage[], videoUrl?: string, videoFps?: num
 async function callGemini(config: AiConfig, options: CallOptions): Promise<string> {
   const apiKey = config.apiKey.trim();
   if (!apiKey) throw new Error('Add your API key in Settings first.');
-  const selected = cleanModel(config.model) || DEFAULT_GEMINI_MODEL;
+  const selected = cleanModel(options.model ?? config.model) || DEFAULT_GEMINI_MODEL;
   const maxTokens = Math.max(options.maxOutputTokens ?? 2048, 512);
   let lastError: Error | null = null;
 
@@ -639,6 +642,15 @@ async function callGemini(config: AiConfig, options: CallOptions): Promise<strin
       response = await geminiFetch(model, apiKey, options, maxTokens, true);
     } catch (err) {
       return { error: err instanceof Error ? err : new Error('Gemini did not respond.') };
+    }
+    if (response.status === 400 && options.videoFps) {
+      // Some models reject the frame-rate hint for YouTube video input.
+      options = { ...options, videoFps: undefined };
+      try {
+        response = await geminiFetch(model, apiKey, options, maxTokens, true);
+      } catch (err) {
+        return { error: err instanceof Error ? err : new Error('Gemini did not respond.') };
+      }
     }
     if (response.status === 400 && options.webSearch) {
       // Some model aliases do not accept Google Search tools; retry without them.
@@ -908,7 +920,7 @@ async function callSkyPrepAi(config: AiConfig, options: CallOptions): Promise<st
   const { data, error } = await supabase.functions.invoke('gemini-proxy', {
     headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
     body: {
-      model: cleanModel(config.model),
+      model: cleanModel(options.model ?? config.model),
       system: options.system,
       messages: options.messages.filter(hasReadableContent).map((message) => ({
         role: message.role,
@@ -965,40 +977,46 @@ export async function transcribeYouTubeWithAi({
   const videoId = youtubeVideoId(url);
   if (!videoId) throw new Error('Paste a valid YouTube video link.');
   const canonical = `https://www.youtube.com/watch?v=${videoId}`;
-  if (config.provider === 'skyprep') {
-    try {
-      const captions = await callSkyPrepCaptions(canonical);
-      if (captions) {
-        return captions
-          .replace(/\s+(Question\s+\d+[.:])/gi, '\n\n$1')
-          .replace(/\n{3,}/g, '\n\n')
-          .trim();
-      }
-    } catch {
-      // Fall back to Gemini watching the video when captions are unavailable.
+  let captionError = '';
+  try {
+    const captions = await callSkyPrepCaptions(canonical);
+    if (captions) {
+      return captions
+        .replace(/\s+(Question\s+\d+[.:])/gi, '\n\n$1')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
     }
+  } catch (err) {
+    captionError = err instanceof Error ? err.message : '';
+    // Fall back to Gemini watching the video when captions are unavailable.
   }
-  const raw = await callAi(config, {
-    system: 'You are a careful lecture transcriber and study assistant.',
-    messages: [
-      {
-        role: 'user',
-        content:
-          'Watch this YouTube review or discussion video and produce detailed study notes from the spoken content. ' +
-          'Preserve definitions, names, theories, examples, numbers, and distinctions that a board exam could test. ' +
-          'Use clear section headings and timestamps when possible. Keep it complete but concise; aim for under 4,000 words. ' +
-          'If the video has no spoken content, say so. Return only the notes, with no preamble.',
-      },
-    ],
-    videoUrl: canonical,
-    videoFps: 0.5,
-    temperature: 0.1,
-    maxOutputTokens: 6144,
-    timeoutMs: 290_000,
-  });
-  const transcript = raw.trim();
-  if (!transcript) throw new Error('Gemini returned an empty transcript for this video.');
-  return transcript;
+  try {
+    const raw = await callAi(config, {
+      system: 'You are a careful lecture transcriber and study assistant.',
+      messages: [
+        {
+          role: 'user',
+          content:
+            'Watch this YouTube review or discussion video and produce detailed study notes from the spoken content. ' +
+            'Preserve definitions, names, theories, examples, numbers, and distinctions that a board exam could test. ' +
+            'Use clear section headings and timestamps when possible. Keep it complete but concise; aim for under 4,000 words. ' +
+            'If the video has no spoken content, say so. Return only the notes, with no preamble.',
+        },
+      ],
+      model: VIDEO_GEMINI_MODEL,
+      videoUrl: canonical,
+      videoFps: 0.5,
+      temperature: 0.1,
+      maxOutputTokens: 6144,
+      timeoutMs: 290_000,
+    });
+    const transcript = raw.trim();
+    if (!transcript) throw new Error('Gemini returned an empty transcript for this video.');
+    return transcript;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'The video could not be transcribed.';
+    throw new Error(captionError ? `${detail} (Captions: ${captionError})` : detail);
+  }
 }
 
 export async function extractQuizFromVideoWithAi({
@@ -1037,6 +1055,7 @@ Return up to ${target} questions as a JSON array only:
 The answer is a zero-based index into choices.`,
       },
     ],
+    model: VIDEO_GEMINI_MODEL,
     videoUrl: canonical,
     json: true,
     temperature: 0.1,
@@ -1229,8 +1248,26 @@ ${days
   });
 }
 
+function splitLongParagraph(paragraph: string, maxChars: number): string[] {
+  if (paragraph.length <= maxChars) return [paragraph];
+  const sentences = paragraph.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) ?? [paragraph];
+  const units = sentences.length > 1 ? sentences : paragraph.split(/\s+/).map((word) => `${word} `);
+  const pieces: string[] = [];
+  let current = '';
+  for (const unit of units) {
+    if (current && current.length + unit.length > maxChars) {
+      pieces.push(current);
+      current = unit;
+    } else {
+      current += unit;
+    }
+  }
+  if (current) pieces.push(current);
+  return pieces;
+}
+
 function chunkText(text: string, maxChars = 18000): string[] {
-  const paragraphs = text.split(/\n{2,}/);
+  const paragraphs = text.split(/\n{2,}/).flatMap((paragraph) => splitLongParagraph(paragraph, maxChars));
   const chunks: string[] = [];
   let current = '';
   for (const paragraph of paragraphs) {
