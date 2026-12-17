@@ -19,3 +19,6 @@ android/app/build/
 android/app/src/main/assets/public/
 deploy/**/dist/
 deploy/**/node_modules/
+
+# Deno cache
+deno.lock

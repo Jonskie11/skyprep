@@ -103,3 +103,24 @@ If chat loads but messages do not arrive live:
 3. Check the browser console for `CHANNEL_ERROR` or RLS errors.
 
 If sign-in works but SkyChat says the profile is missing, the `handle_new_user` trigger did not run. Re-run the trigger section of the migration and sign out/in.
+
+
+## 8. SkyPrep AI proxy (no key in the browser)
+
+The app can use Gemini without asking her to paste an API key. The key lives only in a Supabase Edge Function.
+
+1. Create a Supabase personal access token at <https://supabase.com/dashboard/account/tokens>.
+2. Add these GitHub repository secrets:
+   - `SUPABASE_ACCESS_TOKEN` — the personal access token
+   - `GEMINI_API_KEY` — the Gemini key
+   - `SUPABASE_PROJECT_ID` — optional; defaults to `hgpvpplcwrpvejkvgbdb`
+3. Open **Actions → Deploy SkyPrep AI proxy → Run workflow**.
+4. In SkyPrep, open **Settings → AI connection**, choose **SkyPrep AI (no key)**, and tap **Test connection**.
+
+The function is at `supabase/functions/gemini-proxy/`. It verifies the signed-in Supabase user before calling Gemini, so anonymous visitors cannot use the key. It also falls back across Gemini models when one is retired or busy.
+
+For a terminal deployment:
+
+```bash
+SUPABASE_ACCESS_TOKEN=... GEMINI_API_KEY=... ./scripts/deploy-supabase-proxy.sh
+```
