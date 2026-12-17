@@ -531,7 +531,7 @@ describe('AI devotional plan', () => {
   });
 });
 describe('video transcription', () => {
-  it('uses a video-capable Gemini model and retries without the frame-rate hint', async () => {
+  it('uses the configured Gemini model and retries without the frame-rate hint', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({
@@ -560,7 +560,7 @@ describe('video transcription', () => {
     const retry = JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body)) as {
       contents: { parts: { fileData?: { fileUri: string }; videoMetadata?: { fps: number } }[] }[];
     };
-    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/models/gemini-2.5-flash:generateContent');
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/models/gemini-3.8-flash:generateContent');
     expect(first.contents[0].parts[0].fileData?.fileUri).toContain('youtube.com/watch?v=dQw4w9WgXcQ');
     expect(first.contents[0].parts[0].videoMetadata?.fps).toBe(0.5);
     expect(retry.contents[0].parts[0].videoMetadata).toBeUndefined();

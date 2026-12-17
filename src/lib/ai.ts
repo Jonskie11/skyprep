@@ -490,13 +490,10 @@ interface CallOptions {
   videoFps?: number;
   timeoutMs?: number;
   webSearch?: boolean;
-  model?: string;
 }
 
 const GEMINI_TIMEOUT_MS = 45_000;
-const GEMINI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
-// Video understanding is broadly supported by the 2.5 Flash family; newer text-first aliases may ignore YouTube input.
-const VIDEO_GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'];
 const GEMINI_WORKING_MODEL_KEY = 'skyprep.gemini.workingModel';
 let geminiModelCache: { key: string; at: number; models: string[] } | null = null;
 
@@ -632,7 +629,7 @@ function geminiContents(messages: AiMessage[], videoUrl?: string, videoFps?: num
 async function callGemini(config: AiConfig, options: CallOptions): Promise<string> {
   const apiKey = config.apiKey.trim();
   if (!apiKey) throw new Error('Add your API key in Settings first.');
-  const selected = cleanModel(options.model ?? config.model) || DEFAULT_GEMINI_MODEL;
+  const selected = cleanModel(config.model) || DEFAULT_GEMINI_MODEL;
   const maxTokens = Math.max(options.maxOutputTokens ?? 2048, 512);
   let lastError: Error | null = null;
 
@@ -920,7 +917,7 @@ async function callSkyPrepAi(config: AiConfig, options: CallOptions): Promise<st
   const { data, error } = await supabase.functions.invoke('gemini-proxy', {
     headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
     body: {
-      model: cleanModel(options.model ?? config.model),
+      model: cleanModel(config.model),
       system: options.system,
       messages: options.messages.filter(hasReadableContent).map((message) => ({
         role: message.role,
@@ -1003,7 +1000,6 @@ export async function transcribeYouTubeWithAi({
             'If the video has no spoken content, say so. Return only the notes, with no preamble.',
         },
       ],
-      model: VIDEO_GEMINI_MODEL,
       videoUrl: canonical,
       videoFps: 0.5,
       temperature: 0.1,
@@ -1055,7 +1051,6 @@ Return up to ${target} questions as a JSON array only:
 The answer is a zero-based index into choices.`,
       },
     ],
-    model: VIDEO_GEMINI_MODEL,
     videoUrl: canonical,
     json: true,
     temperature: 0.1,
