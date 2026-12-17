@@ -9,6 +9,9 @@ const FALLBACK_MODELS = [
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
 ];
 const NON_TEXT_MODEL = /(embedding|aqa|imagen|veo|tts|audio|image|video|live)/i;
 let modelCache: { key: string; at: number; models: string[] } | null = null;
@@ -298,6 +301,14 @@ async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: stri
       upstream = await generate(model, apiKey, body, false);
     }
     if (!upstream.ok) {
+      if (upstream.status === 429 && body.webSearch) {
+        const plain = await generate(model, apiKey, { ...body, webSearch: false }, true);
+        if (plain.ok) {
+          const plainData = await plain.json();
+          const plainText = textFrom(plainData);
+          if (plainText) return { text: plainText, model, sources: [] };
+        }
+      }
       let detail = '';
       try {
         detail = errorMessage(await upstream.json());

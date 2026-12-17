@@ -164,7 +164,10 @@ export function VideoLibrary() {
     }
     dispatch({ type: 'video/update', id: selected.id, patch: { title: next } });
     for (const source of state.sources) {
-      if (source.fileName === selected.url && source.author === 'YouTube') {
+      if (
+        source.fileName === selected.url &&
+        (source.title === selected.title || source.title.startsWith('YouTube review ·'))
+      ) {
         dispatch({ type: 'source/update', id: source.id, patch: { title: next } });
       }
     }

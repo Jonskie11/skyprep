@@ -13,6 +13,7 @@ import { DriveOnboarding } from './components/DriveOnboarding';
 import { VoiceWarmup } from './components/VoiceWarmup';
 import { AuthScreen } from './pages/Auth';
 import { clearSession, consumeAuthReturn, fetchAccount, loadSession, restoreSupabaseSession, saveSession, type SkyAccount, type SkySession } from './lib/skychat';
+import { saveDriveConnectionFromUrl } from './lib/googleDrive';
 import { Onboarding } from './pages/Onboarding';
 import { Dashboard } from './pages/Dashboard';
 import { StudyHub } from './pages/StudyHub';
@@ -30,6 +31,7 @@ import { Settings } from './pages/Settings';
 import { Assistant } from './pages/Assistant';
 import { Bible } from './pages/Bible';
 import { SkyChat } from './pages/SkyChat';
+import { DriveConnect } from './pages/DriveConnect';
 
 function Splash() {
   return (
@@ -109,6 +111,7 @@ function Root({ account }: { account: SkyAccount }) {
         <Route path="/skychat" element={null} />
         <Route path="/subjects" element={<Subjects />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/drive-connect" element={<DriveConnect />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <SkyChat active={location.pathname === '/skychat'} />
@@ -189,6 +192,7 @@ export default function App() {
     let listener: { remove: () => void } | undefined;
     const handleUrl = (raw: string) => {
       if (raw.startsWith('skyprep://drive-connected')) {
+        saveDriveConnectionFromUrl(raw);
         void Browser.close().catch(() => {});
         window.dispatchEvent(new Event('skyprep:drive-connected'));
         return;

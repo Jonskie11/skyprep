@@ -43,7 +43,14 @@ import type { SourceDoc } from '../types';
 import { EmptyState, Modal, Progress, SubjectGlyph, useToast } from '../components/ui';
 import { SourceDocument } from '../components/SourceDocument';
 import { deleteSourceFile } from '../lib/sourceFiles';
-import { BOARD_GUIDE_SOURCES, CHRA_COVERAGE } from '../lib/boardBlueprint';
+import {
+  addCustomCoverage,
+  BOARD_GUIDE_SOURCES,
+  CHRA_COVERAGE,
+  loadCustomCoverage,
+  removeCustomCoverage,
+  type CustomCoverage,
+} from '../lib/boardBlueprint';
 
 const KIND_LABEL: Record<string, string> = {
   notes: 'NOTES',
@@ -65,6 +72,9 @@ export function Library() {
   const [printIds, setPrintIds] = useState<string[]>([]);
   const [printPages, setPrintPages] = useState<Record<string, string>>({});
   const [printing, setPrinting] = useState(false);
+  const [customCoverage, setCustomCoverage] = useState<CustomCoverage[]>(() => loadCustomCoverage());
+  const [coverageOpen, setCoverageOpen] = useState(false);
+  const [coverageDraft, setCoverageDraft] = useState({ course: '', subject: '', exam: '', link: '', notes: '' });
 
   const sources = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -190,6 +200,57 @@ export function Library() {
       </div>
 
       <div className="card card-pad stack stack-3">
+        <div className="row between gap-12 row-wrap">
+          <div>
+            <div className="eyebrow">Your coverage</div>
+            <div className="card-title">Other courses &amp; TOS</div>
+          </div>
+          <button type="button" className="btn btn-soft btn-sm" onClick={() => setCoverageOpen(true)}>
+            <Plus size={14} /> Add TOS / coverage
+          </button>
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          Reviewing for another course or exam? Add its Table of Specifications, exam coverage, or topic list here.
+          SkyPrep will use it when writing questions for the matching subject.
+        </p>
+        {customCoverage.length ? (
+          <div className="stack stack-2">
+            {customCoverage.map((entry) => (
+              <div
+                key={entry.id}
+                className="row between gap-12 row-wrap"
+                style={{ paddingTop: 10, borderTop: '1px solid var(--line)' }}
+              >
+                <div className="stack stack-1" style={{ minWidth: 0 }}>
+                  <strong style={{ fontSize: 13.5 }}>{entry.course}</strong>
+                  {(entry.subject || entry.exam) && (
+                    <span className="tiny muted">{[entry.subject, entry.exam].filter(Boolean).join(' · ')}</span>
+                  )}
+                  {entry.notes && <span className="small muted clamp-2">{entry.notes}</span>}
+                  {entry.link && (
+                    <a className="section-link" href={entry.link} target="_blank" rel="noreferrer">
+                      Open TOS / coverage <ExternalLink size={12} />
+                    </a>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title={`Remove ${entry.course} coverage`}
+                  aria-label={`Remove ${entry.course} coverage`}
+                  onClick={() => setCustomCoverage(removeCustomCoverage(entry.id))}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <span className="tiny muted">No custom coverage yet. The PRC and CHRA guides above still apply.</span>
+        )}
+      </div>
+
+      <div className="card card-pad stack stack-3">
         <div className="row row-wrap gap-12">
           <div className="search flex-1" style={{ minWidth: 220 }}>
             <Search />
@@ -311,6 +372,102 @@ export function Library() {
               </div>
             );
           })}
+        </div>
+      </Modal>
+
+      <Modal
+        open={coverageOpen}
+        onClose={() => setCoverageOpen(false)}
+        title="Add TOS or exam coverage"
+        subtitle="Use this for another course, licensure exam, or a subject that is not in the built-in PRC/CHRA guides."
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost" onClick={() => setCoverageOpen(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!coverageDraft.course.trim()}
+              onClick={() => {
+                const link = coverageDraft.link.trim();
+                if (link && !/^https?:\/\//i.test(link)) {
+                  toast({ title: 'Check the link', message: 'Use a full http:// or https:// link.', tone: 'bad' });
+                  return;
+                }
+                setCustomCoverage(
+                  addCustomCoverage({
+                    course: coverageDraft.course.trim(),
+                    subject: coverageDraft.subject.trim(),
+                    exam: coverageDraft.exam.trim(),
+                    link,
+                    notes: coverageDraft.notes.trim(),
+                  })
+                );
+                setCoverageDraft({ course: '', subject: '', exam: '', link: '', notes: '' });
+                setCoverageOpen(false);
+                toast({ title: 'Coverage added', message: 'SkyPrep will use it for matching subjects.', tone: 'good' });
+              }}
+            >
+              Save coverage
+            </button>
+          </>
+        }
+      >
+        <div className="stack stack-3">
+          <div className="field">
+            <label className="label" htmlFor="coverage-course">Course or exam name</label>
+            <input
+              id="coverage-course"
+              className="input"
+              placeholder="e.g. Criminologist Licensure Exam"
+              value={coverageDraft.course}
+              onChange={(event) => setCoverageDraft((current) => ({ ...current, course: event.target.value }))}
+            />
+          </div>
+          <div className="input-row">
+            <div className="field">
+              <label className="label" htmlFor="coverage-subject">Subject <span className="muted">(optional)</span></label>
+              <input
+                id="coverage-subject"
+                className="input"
+                placeholder="e.g. Criminal Law"
+                value={coverageDraft.subject}
+                onChange={(event) => setCoverageDraft((current) => ({ ...current, subject: event.target.value }))}
+              />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="coverage-exam">Exam / TOS title <span className="muted">(optional)</span></label>
+              <input
+                id="coverage-exam"
+                className="input"
+                placeholder="e.g. 2025 TOS"
+                value={coverageDraft.exam}
+                onChange={(event) => setCoverageDraft((current) => ({ ...current, exam: event.target.value }))}
+              />
+            </div>
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="coverage-link">TOS or coverage link <span className="muted">(optional)</span></label>
+            <input
+              id="coverage-link"
+              className="input"
+              placeholder="https://drive.google.com/..."
+              value={coverageDraft.link}
+              onChange={(event) => setCoverageDraft((current) => ({ ...current, link: event.target.value }))}
+            />
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="coverage-notes">Topics, weights, or coverage notes</label>
+            <textarea
+              id="coverage-notes"
+              className="input"
+              style={{ minHeight: 110 }}
+              placeholder="Paste the topic list or describe the exam coverage. Include percentage weights if you know them."
+              value={coverageDraft.notes}
+              onChange={(event) => setCoverageDraft((current) => ({ ...current, notes: event.target.value }))}
+            />
+          </div>
         </div>
       </Modal>
     </div>

@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { BOARD_BLUEPRINTS, allocateBlueprintQuotas, boardContextForSubject } from './boardBlueprint';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  BOARD_BLUEPRINTS,
+  addCustomCoverage,
+  allocateBlueprintQuotas,
+  boardContextForSubject,
+} from './boardBlueprint';
 import { youtubeVideoId } from './ai';
 
 describe('board blueprints', () => {
@@ -30,10 +35,34 @@ describe('board blueprints', () => {
     expect(boardContextForSubject('Labor & Employment Law')).toContain('Night shift differential');
   });
 
+  it('adds a custom TOS to the AI context for another course', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    });
+    addCustomCoverage({
+      course: 'Criminologist Licensure Exam',
+      subject: 'Criminal Law',
+      exam: '2025 TOS',
+      link: 'https://drive.google.com/example',
+      notes: '30% Criminal Law, 20% Procedure, 20% Evidence.',
+    });
+    const context = boardContextForSubject('Criminal Law');
+    expect(context).toContain('Criminologist Licensure Exam');
+    expect(context).toContain('30% Criminal Law');
+    expect(context).toContain('https://drive.google.com/example');
+  });
+
   it('reads the common YouTube URL forms', () => {
     expect(youtubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
     expect(youtubeVideoId('https://youtu.be/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
     expect(youtubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
     expect(youtubeVideoId('not a link')).toBe('');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 });

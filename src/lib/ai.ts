@@ -493,7 +493,17 @@ interface CallOptions {
 }
 
 const GEMINI_TIMEOUT_MS = 45_000;
-const GEMINI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'];
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-flash-latest',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+];
 const GEMINI_WORKING_MODEL_KEY = 'skyprep.gemini.workingModel';
 let geminiModelCache: { key: string; at: number; models: string[] } | null = null;
 
@@ -674,6 +684,24 @@ async function callGemini(config: AiConfig, options: CallOptions): Promise<strin
     }
 
     if (!response.ok) {
+      if (response.status === 429 && options.webSearch) {
+        try {
+          const plain = await geminiFetch(model, apiKey, options, maxTokens, true, false);
+          if (plain.ok) {
+            const plainData = (await plain.json()) as {
+              candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+              promptFeedback?: { blockReason?: string };
+            };
+            const plainText = geminiText(plainData);
+            if (plainText) {
+              rememberGeminiModel(model);
+              return { text: plainText };
+            }
+          }
+        } catch {
+          // Fall through to the normal error handling below.
+        }
+      }
       const detail = await errorDetail(response);
       if (response.status === 401 || (response.status === 403 && /api key|permission|credential/i.test(detail))) {
         return { fatal: new Error('Gemini rejected this API key. Create a fresh key in Google AI Studio and paste it again.') };
@@ -1567,6 +1595,11 @@ export interface WebSource {
 export interface WebQuestionResult {
   questions: GeneratedQuestion[];
   sources: WebSource[];
+  fallback?: string;
+}
+
+function isQuotaError(message: string): boolean {
+  return /\b429\b|quota|rate.?limit|resource.?exhausted|exceeded your current quota/i.test(message);
 }
 
 async function callSkyPrepWebSearch(config: AiConfig, options: CallOptions): Promise<{ text: string; sources: WebSource[] }> {
@@ -1632,6 +1665,7 @@ export async function generateQuestionsFromWebWithAi({
   const sources: WebSource[] = [];
   const seen = new Set<string>();
   let attempts = 0;
+  let fallbackUsed = false;
 
   while (all.length < target && attempts < 6) {
     attempts += 1;
@@ -1663,12 +1697,42 @@ ${topic ? `Topic: ${topic}` : 'Cover the major areas of the subject.'}
 ${boardContext ? `
 Official board coverage and item-writing guidance:
 ${boardContext}` : ''}`;
-    const result = await callAiWithWebSources(config, {
-      messages: [{ role: 'user', content: prompt }],
-      json: false,
-      temperature: 0.4,
-      maxOutputTokens: 8192,
-    });
+    let result: { text: string; sources: WebSource[] };
+    try {
+      result = await callAiWithWebSources(config, {
+        messages: [{ role: 'user', content: prompt }],
+        json: false,
+        temperature: 0.4,
+        maxOutputTokens: 8192,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!fallbackUsed && isQuotaError(message)) {
+        fallbackUsed = true;
+        const remaining = Math.max(1, target - all.length);
+        const fresh = await generateQuestionsForSubjectWithAi({
+          config,
+          subject,
+          topic,
+          maxQuestions: remaining,
+          difficulty,
+          boardContext,
+        });
+        for (const question of fresh) {
+          const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          all.push(question);
+          if (all.length >= target) break;
+        }
+        return {
+          questions: all.slice(0, target),
+          sources,
+          fallback: 'Web search is out of quota, so SkyPrep wrote fresh board-style questions without online sources.',
+        };
+      }
+      throw error;
+    }
     for (const source of result.sources) {
       if (!source.uri || sources.some((item) => item.uri === source.uri)) continue;
       sources.push(source);

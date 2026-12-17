@@ -42,6 +42,7 @@ export function DriveOnboarding() {
   }, [hide, toast]);
 
   const check = useCallback(async (prompt: boolean) => {
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#/drive-connect')) return false;
     try {
       const status = await getDriveStatus();
       if (status.connected) {

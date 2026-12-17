@@ -1,6 +1,18 @@
 import type { AiConversation, Question, Subject } from '../types';
 import { loadSession } from './skychat';
 import { getSupabase, setSessionTokens, tokenClient, tokenUserId } from './supabase';
+import {
+  clearDriveOAuthSession,
+  driveMaterialLinks,
+  ensureDriveFolder,
+  finishDriveOAuth,
+  loadDriveConnection,
+  saveDriveConnection,
+  saveDriveMaterialLink,
+  startDriveOAuth,
+  uploadFileToDrive,
+  type DriveConnection,
+} from './googleDrive';
 
 const AI_DELETE_KEY = 'skyprep.ai-deleted';
 const AI_DELETE_OWNER_KEY = 'skyprep.ai-deleted.owner';
@@ -343,7 +355,14 @@ export async function listMaterials(): Promise<CloudMaterial[]> {
     .eq('owner_id', ownerId)
     .order('created_at', { ascending: false });
   if (error) throw new Error(error.message);
-  return Promise.all((data || []).map(async (row) => materialFromRow(row, await signedMaterial(client, row))));
+  const links = driveMaterialLinks();
+  return Promise.all(
+    (data || []).map(async (row) => {
+      const material = materialFromRow(row, await signedMaterial(client, row));
+      const link = links[material.id];
+      return link ? { ...material, driveUrl: link.url, driveSyncedAt: link.syncedAt } : material;
+    })
+  );
 }
 
 export async function pullStudyDeletions(): Promise<StudyDeletions> {
@@ -359,20 +378,97 @@ export async function pullStudyDeletions(): Promise<StudyDeletions> {
   return { sourceIds, questionIds };
 }
 
+function requireDriveConnection(): DriveConnection {
+  const connection = loadDriveConnection();
+  if (!connection) throw new Error('Connect Google Drive first.');
+  return connection;
+}
+
+export async function connectGoogleDrive(): Promise<DriveConnection> {
+  const oauth = await finishDriveOAuth();
+  if (!oauth) {
+    const returning =
+      window.location.search.includes('code=') ||
+      window.location.search.includes('error=') ||
+      window.location.hash.includes('code=') ||
+      window.location.hash.includes('error=') ||
+      window.location.hash.includes('oauth=1');
+    if (returning) {
+      const params = new URLSearchParams(window.location.search);
+      const detail = params.get('error_description') || params.get('error');
+      throw new Error(detail || 'Google sign-in was cancelled. Try connecting again.');
+    }
+    await startDriveOAuth();
+    throw new Error('Redirecting to Google…');
+  }
+  const connection: DriveConnection = {
+    accessToken: oauth.accessToken,
+    expiresAt: oauth.expiresAt,
+    account: oauth.account,
+  };
+  await ensureDriveFolder(connection);
+  saveDriveConnection(connection);
+  await clearDriveOAuthSession();
+  return connection;
+}
+
 export async function getDriveStatus(): Promise<DriveStatus> {
-  return { connected: false, error: 'Google Drive backup needs a Supabase Edge Function in this build.' };
+  const connection = loadDriveConnection();
+  if (!connection) return { connected: false };
+  return {
+    connected: true,
+    account: connection.account,
+    folder: connection.folder,
+  };
 }
 
-export async function getDriveConnectUrl(_native = false): Promise<{ url: string; redirectUri: string }> {
-  throw new Error('Google Drive backup needs a Supabase Edge Function in this build.');
+export async function getDriveConnectUrl(native = false): Promise<{ url: string; redirectUri: string }> {
+  if (typeof window === 'undefined') throw new Error('Google Drive needs a browser.');
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return {
+    url: `${base}#/drive-connect${native ? '?native=1' : ''}`,
+    redirectUri: base,
+  };
 }
 
-export async function syncMaterialToDrive(_id: string): Promise<CloudMaterial> {
-  throw new Error('Google Drive backup needs a Supabase Edge Function in this build.');
+async function uploadMaterialToDrive(
+  connection: DriveConnection,
+  material: CloudMaterial
+): Promise<CloudMaterial> {
+  if (!material.url) throw new Error('This file has no download link yet.');
+  const response = await fetch(material.url);
+  if (!response.ok) throw new Error(`Could not read ${material.name} from the cloud locker.`);
+  const blob = await response.blob();
+  const folder = await ensureDriveFolder(connection);
+  const file = await uploadFileToDrive(connection, folder.id, material.name, material.mime, blob);
+  const url = file.webViewLink || '';
+  saveDriveMaterialLink(material.id, url);
+  return { ...material, driveUrl: url, driveSyncedAt: new Date().toISOString() };
+}
+
+export async function syncMaterialToDrive(id: string): Promise<CloudMaterial> {
+  const connection = requireDriveConnection();
+  const materials = await listMaterials();
+  const material = materials.find((item) => item.id === id);
+  if (!material) throw new Error('That file is no longer in the cloud locker.');
+  return uploadMaterialToDrive(connection, material);
 }
 
 export async function backupMaterialsToDrive(): Promise<{ total: number; synced: number; failed: number }> {
-  throw new Error('Google Drive backup needs a Supabase Edge Function in this build.');
+  const connection = requireDriveConnection();
+  const materials = await listMaterials();
+  let synced = 0;
+  let failed = 0;
+  for (const material of materials) {
+    if (material.driveUrl) continue;
+    try {
+      await uploadMaterialToDrive(connection, material);
+      synced += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return { total: materials.length, synced, failed };
 }
 
 export function materialUrl(material: CloudMaterial): string {

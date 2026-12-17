@@ -274,7 +274,10 @@ export function Bank() {
         title: `${questions.length} ${aiMode === 'search' ? 'board-search' : 'AI'} questions added`,
         message:
           aiMode === 'search'
-            ? `Based on public board-review sources for ${subject.name}. Check the sources below.`
+            ? webResult?.fallback ||
+              (webResult?.sources.length
+                ? `Based on public board-review sources for ${subject.name}. Check the sources below.`
+                : `Fresh board-style items for ${subject.name}. No web sources were returned.`)
             : `Fresh items for ${subject.name}${aiTopic.trim() ? ` · ${aiTopic.trim()}` : ''}. They are in your bank now.`,
         tone: 'good',
       });

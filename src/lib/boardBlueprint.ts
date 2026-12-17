@@ -205,6 +205,72 @@ export const BOARD_GUIDE_SOURCES = [
   },
 ];
 
+export interface CustomCoverage {
+  id: string;
+  course: string;
+  subject: string;
+  exam: string;
+  link: string;
+  notes: string;
+  createdAt: string;
+}
+
+const CUSTOM_COVERAGE_KEY = 'skyprep.custom-coverage';
+
+export function loadCustomCoverage(): CustomCoverage[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CUSTOM_COVERAGE_KEY) || '[]');
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is CustomCoverage => Boolean(item?.id && item?.course))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomCoverage(entries: CustomCoverage[]): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(CUSTOM_COVERAGE_KEY, JSON.stringify(entries));
+}
+
+export function addCustomCoverage(entry: Omit<CustomCoverage, 'id' | 'createdAt'>): CustomCoverage[] {
+  const next = [
+    ...loadCustomCoverage(),
+    { ...entry, id: `cov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, createdAt: new Date().toISOString() },
+  ];
+  saveCustomCoverage(next);
+  return next;
+}
+
+export function removeCustomCoverage(id: string): CustomCoverage[] {
+  const next = loadCustomCoverage().filter((entry) => entry.id !== id);
+  saveCustomCoverage(next);
+  return next;
+}
+
+export function customCoverageContext(subjectName: string): string {
+  const target = normalize(subjectName);
+  const entries = loadCustomCoverage().filter((entry) => {
+    const subject = normalize(entry.subject);
+    const course = normalize(entry.course);
+    return !subject || subject === target || course === target || target.includes(course) || course.includes(target);
+  });
+  if (!entries.length) return '';
+  return entries
+    .slice(0, 5)
+    .map((entry) =>
+      [
+        `Custom coverage — ${entry.course}${entry.subject ? ` / ${entry.subject}` : ''}${entry.exam ? ` (${entry.exam})` : ''}:`,
+        entry.notes.trim() ? entry.notes.trim() : '- Use the linked official TOS to guide the scope and weighting.',
+        entry.link.trim() ? `Official TOS / coverage: ${entry.link.trim()}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    )
+    .join('\n\n');
+}
+
 const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 export function blueprintSubjectFor(blueprint: BoardBlueprint, subjectName: string): BlueprintSubject | undefined {
@@ -214,6 +280,7 @@ export function blueprintSubjectFor(blueprint: BoardBlueprint, subjectName: stri
 
 export function boardContextForSubject(subjectName: string): string {
   const target = normalize(subjectName);
+  const custom = customCoverageContext(subjectName);
   for (const blueprint of BOARD_BLUEPRINTS) {
     const subject = blueprint.subjects.find((item) => normalize(item.name) === target);
     if (subject) {
@@ -221,7 +288,10 @@ export function boardContextForSubject(subjectName: string): string {
         `${blueprint.name} coverage for ${subject.name} (${subject.weight}% of the exam):`,
         ...subject.topics.map((topic) => `- ${topic}`),
         'Write original items in the style of previous Philippine board questions. Do not claim to reproduce or copy actual exam questions.',
-      ].join('\n');
+        custom,
+      ]
+        .filter(Boolean)
+        .join('\n');
     }
   }
   if (target.includes('compensation') || target.includes('human resource')) {
@@ -229,16 +299,22 @@ export function boardContextForSubject(subjectName: string): string {
       'CHRA Set 1 specific coverage:',
       ...CHRA_COVERAGE.set1.slice(0, 21).map((topic) => `- ${topic}`),
       'Write original CHRA-style items. Do not claim to reproduce or copy actual exam questions.',
-    ].join('\n');
+      custom,
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
   if (target.includes('labor') || target.includes('employment')) {
     return [
       'CHRA Set 2 specific coverage:',
       ...CHRA_COVERAGE.set2.slice(0, 37).map((topic) => `- ${topic}`),
       'Write original CHRA-style items. Do not claim to reproduce or copy actual exam questions.',
-    ].join('\n');
+      custom,
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
-  return '';
+  return custom;
 }
 
 export function allocateBlueprintQuotas(
