@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, ExternalLink, Loader2, Play, Sparkles, Wand2, Youtube } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ExternalLink, Loader2, Play, Sparkles, Trash2, Wand2, Youtube } from 'lucide-react';
 import { useApp } from '../store/store';
 import { useToast, SectionHead } from '../components/ui';
 import {
@@ -18,6 +18,7 @@ import { uid } from '../lib/utils';
 import type { Difficulty, Question, SourceDoc } from '../types';
 
 const COUNTS = [10, 20, 30];
+const LETTERS = ['A', 'B', 'C', 'D'];
 const VIDEO_DRAFT_KEY = 'skyprep:video-review-draft';
 
 type VideoDraft = {
@@ -70,6 +71,15 @@ export function VideoReview() {
       : ''
   );
   const [error, setError] = useState('');
+  const [draftQuestions, setDraftQuestions] = useState<Question[]>([]);
+  const [draftSource, setDraftSource] = useState<{
+    sourceId: string;
+    subjectId: string;
+    title: string;
+    transcript: string;
+    createdAt: string;
+  } | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
   const [elapsed, setElapsed] = useState(() =>
     initialDraft?.startedAt ? Math.max(0, Math.floor((Date.now() - initialDraft.startedAt) / 1000)) : 0
   );
@@ -295,38 +305,80 @@ export function VideoReview() {
         createdAt: now,
         origin: 'generated',
       }));
-      const existing = state.sources.find((source) => source.id === sourceId);
-      if (existing) {
-        dispatch({ type: 'source/update', id: sourceId, patch: { text: transcript, generatedCount: existing.generatedCount + questions.length, wordCount: wordCount(transcript) } });
-        dispatch({ type: 'questions/add', questions });
-      } else {
-        const source: SourceDoc = {
-          id: sourceId,
-          subjectId: subject.id,
-          title: `YouTube review · ${videoId || 'video'}`,
-          author: 'YouTube',
-          kind: 'notes',
-          fileName: url,
-          text: transcript,
-          wordCount: wordCount(transcript),
-          createdAt: now,
-          generatedCount: questions.length,
-        };
-        dispatch({ type: 'source/add', source, questions });
-      }
-      toast({
-        title: `${questions.length} questions added`,
-        message: `From ${subject.name} video review. They are in your bank now.`,
-        tone: 'good',
+      setDraftQuestions(questions);
+      setDraftSource({
+        sourceId,
+        subjectId: subject.id,
+        title: `YouTube review · ${videoId || 'video'}`,
+        transcript,
+        createdAt: now,
       });
-      setStep(`Added ${questions.length} questions to ${subject.name}.`);
-      navigate('/bank');
+      setStep(`Review ${questions.length} questions below. Nothing has been added to the bank yet.`);
+      window.setTimeout(() => previewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The AI could not generate questions from this video.');
       setStep('');
     } finally {
       setBusy(null);
     }
+  };
+
+  const removeDraftQuestion = (id: string) => {
+    const next = draftQuestions.filter((question) => question.id !== id);
+    setDraftQuestions(next);
+    if (!next.length) {
+      setDraftSource(null);
+      setStep('All questions removed. Nothing was added to the bank.');
+    }
+  };
+
+  const discardDraft = () => {
+    const total = draftQuestions.length;
+    setDraftQuestions([]);
+    setDraftSource(null);
+    setStep(`Discarded ${total} unsaved question${total === 1 ? '' : 's'}. Nothing was added to the bank.`);
+  };
+
+  const saveDraft = () => {
+    if (!draftSource || !draftQuestions.length) return;
+    const draftSubject = state.subjects.find((item) => item.id === draftSource.subjectId);
+    const existing = state.sources.find((source) => source.id === draftSource.sourceId);
+    if (existing) {
+      dispatch({
+        type: 'source/update',
+        id: draftSource.sourceId,
+        patch: {
+          text: draftSource.transcript,
+          generatedCount: existing.generatedCount + draftQuestions.length,
+          wordCount: wordCount(draftSource.transcript),
+        },
+      });
+      dispatch({ type: 'questions/add', questions: draftQuestions });
+    } else {
+      const source: SourceDoc = {
+        id: draftSource.sourceId,
+        subjectId: draftSource.subjectId,
+        title: draftSource.title,
+        author: 'YouTube',
+        kind: 'notes',
+        fileName: url,
+        text: draftSource.transcript,
+        wordCount: wordCount(draftSource.transcript),
+        createdAt: draftSource.createdAt,
+        generatedCount: draftQuestions.length,
+      };
+      dispatch({ type: 'source/add', source, questions: draftQuestions });
+    }
+    const subjectName = draftSubject?.name ?? 'this subject';
+    toast({
+      title: `${draftQuestions.length} questions added`,
+      message: `From ${subjectName} video review. You can delete the whole set from Library later.`,
+      tone: 'good',
+    });
+    setStep(`Added ${draftQuestions.length} questions to ${subjectName}.`);
+    setDraftQuestions([]);
+    setDraftSource(null);
+    navigate('/bank');
   };
 
   return (
@@ -483,7 +535,7 @@ export function VideoReview() {
               {busy === 'generate' ? <Loader2 /> : <Play />}
               {busy === 'generate' ? 'Writing questions…' : `Generate ${count} questions`}
             </button>
-            <span className="tiny muted">Questions are saved to the bank and linked to a new Library source.</span>
+            <span className="tiny muted">You will review every question before anything is saved to the bank.</span>
           </div>
 
           <div className="card card-pad">
@@ -498,6 +550,71 @@ export function VideoReview() {
           </div>
         </div>
       </div>
+
+      {draftQuestions.length > 0 && (
+        <div ref={previewRef} className="card card-pad stack stack-4" style={{ marginTop: 20 }}>
+          <SectionHead
+            title={`Review ${draftQuestions.length} question${draftQuestions.length === 1 ? '' : 's'}`}
+            action={<span className="badge">Not saved yet</span>}
+          />
+          <div className="banner">
+            <Sparkles size={16} />
+            <span>Nothing is in the bank yet. Remove anything you do not want, then add the rest.</span>
+          </div>
+          <div className="stack stack-3">
+            {draftQuestions.map((question, index) => (
+              <div key={question.id} className="card card-pad">
+                <div className="row between" style={{ alignItems: 'flex-start', gap: 12 }}>
+                  <div className="row row-wrap gap-8" style={{ alignItems: 'center' }}>
+                    <span className="badge">Q{index + 1}</span>
+                    <span className="tiny muted">{question.difficulty}</span>
+                    {question.tags.includes('copied-from-video') && <span className="badge">copied</span>}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => removeDraftQuestion(question.id)}
+                  >
+                    <Trash2 size={15} /> Remove
+                  </button>
+                </div>
+                <div style={{ fontWeight: 700, lineHeight: 1.45, margin: '10px 0' }}>{question.stem}</div>
+                <div className="stack stack-1">
+                  {question.choices.map((choice, choiceIndex) => (
+                    <div
+                      key={`${question.id}-${choiceIndex}`}
+                      className="small"
+                      style={{
+                        display: 'flex',
+                        gap: 8,
+                        padding: '5px 9px',
+                        borderRadius: 8,
+                        background:
+                          choiceIndex === question.answer ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+                      }}
+                    >
+                      <strong>{LETTERS[choiceIndex]}.</strong>
+                      <span>{choice}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="small muted" style={{ marginTop: 10, lineHeight: 1.5 }}>
+                  <strong style={{ color: 'var(--text)' }}>Answer:</strong> {LETTERS[question.answer]}.{' '}
+                  {question.explanation}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="row row-wrap gap-8">
+            <button type="button" className="btn btn-primary" onClick={saveDraft}>
+              <Check size={16} /> Add {draftQuestions.length} to bank
+            </button>
+            <button type="button" className="btn btn-danger" onClick={discardDraft}>
+              <Trash2 size={16} /> Discard all
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
