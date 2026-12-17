@@ -57,6 +57,7 @@ export function VideoReview() {
   );
   const [count, setCount] = useState(20);
   const [difficulty, setDifficulty] = useState<Difficulty | 'mixed'>('mixed');
+  const [questionMode, setQuestionMode] = useState<'copy' | 'create'>('copy');
   const [transcript, setTranscript] = useState(
     initialDraft && initialDraft.url === (requestedUrl || initialDraft.url) ? initialDraft.transcript : ''
   );
@@ -219,7 +220,11 @@ export function VideoReview() {
     }
     setBusy('generate');
     setError('');
-    setStep(`Writing ${count} board-style questions from the video transcript…`);
+    setStep(
+      questionMode === 'copy'
+        ? `Copying up to ${count} questions from the video transcript…`
+        : `Writing ${count} fresh board-style questions from the video transcript…`
+    );
     try {
       const generated = await generateQuestionsWithAi({
         config,
@@ -229,6 +234,7 @@ export function VideoReview() {
         maxQuestions: count,
         difficulty,
         boardContext: boardContextForSubject(subject.name),
+        extractQuestions: questionMode === 'copy',
       });
       if (!generated.length) throw new Error('The AI did not return usable questions from this transcript.');
       const now = new Date().toISOString();
@@ -246,7 +252,7 @@ export function VideoReview() {
         explanation: question.explanation,
         excerpt: question.excerpt,
         difficulty: question.difficulty,
-        tags: [...new Set([...question.tags, 'youtube', 'video-review', 'ai-generated'])],
+        tags: [...new Set([...question.tags, 'youtube', 'video-review', questionMode === 'copy' ? 'copied-from-video' : 'ai-generated'])],
         createdAt: now,
         origin: 'generated',
       }));
@@ -412,6 +418,17 @@ export function VideoReview() {
                     setCount(Math.max(1, Math.min(100, Math.round(next))));
                   }}
                 />
+              </div>
+            </div>
+            <div className="field">
+              <label className="label">Question source</label>
+              <div className="row row-wrap gap-8">
+                <button type="button" className={`chip ${questionMode === 'copy' ? 'active' : ''}`} onClick={() => setQuestionMode('copy')}>
+                  Copy from video
+                </button>
+                <button type="button" className={`chip ${questionMode === 'create' ? 'active' : ''}`} onClick={() => setQuestionMode('create')}>
+                  Create new
+                </button>
               </div>
             </div>
             <div className="field">

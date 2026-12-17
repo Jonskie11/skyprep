@@ -37,6 +37,7 @@ interface ProxyBody {
   timeoutMs?: number;
   listModels?: boolean;
   transcriptOnly?: boolean;
+  webSearch?: boolean;
 }
 
 function response(body: unknown, status = 200): Response {
@@ -49,6 +50,29 @@ function response(body: unknown, status = 200): Response {
 function errorMessage(payload: unknown): string {
   const data = payload as { error?: { message?: string }; message?: string } | null;
   return data?.error?.message ?? data?.message ?? '';
+}
+
+interface WebSource {
+  title?: string;
+  uri: string;
+}
+
+function sourcesFrom(payload: unknown): WebSource[] {
+  const data = payload as {
+    candidates?: Array<{
+      groundingMetadata?: { groundingChunks?: Array<{ web?: { title?: string; uri?: string } }> };
+    }>;
+  } | null;
+  const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+  const seen = new Set<string>();
+  const sources: WebSource[] = [];
+  for (const chunk of chunks) {
+    const uri = chunk.web?.uri?.trim();
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    sources.push({ uri, ...(chunk.web?.title ? { title: chunk.web.title } : {}) });
+  }
+  return sources;
 }
 
 function textFrom(payload: unknown): string {
@@ -234,6 +258,7 @@ async function generate(model: string, apiKey: string, body: ProxyBody, useThink
       body: JSON.stringify({
         ...(body.system ? { systemInstruction: { parts: [{ text: body.system }] } } : {}),
         contents: geminiContents(body),
+        ...(body.webSearch ? { tools: [{ google_search: {} }] } : {}),
         generationConfig,
       }),
     });
@@ -242,7 +267,7 @@ async function generate(model: string, apiKey: string, body: ProxyBody, useThink
   }
 }
 
-async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: string; model: string }> {
+async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: string; model: string; sources: WebSource[] }> {
   const selected = String(body.model ?? '').replace(/^models\//, '').trim();
   const discovered = await availableModels(apiKey);
   const selectedAvailable = !discovered.length || discovered.includes(selected);
@@ -258,6 +283,10 @@ async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: stri
 
   for (const model of candidates) {
     let upstream = await generate(model, apiKey, body, true);
+    if (upstream.status === 400 && body.webSearch) {
+      // Some models reject Google Search tools; still return a useful answer without them.
+      upstream = await generate(model, apiKey, { ...body, webSearch: false }, true);
+    }
     if (upstream.status === 400) {
       // Some aliases reject thinkingConfig even though they accept generateContent.
       upstream = await generate(model, apiKey, body, false);
@@ -276,7 +305,7 @@ async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: stri
     }
     const data = await upstream.json();
     const text = textFrom(data);
-    if (text) return { text, model };
+    if (text) return { text, model, sources: sourcesFrom(data) };
     lastError = `Gemini ${model} returned no text.`;
   }
   throw new Error(lastError);

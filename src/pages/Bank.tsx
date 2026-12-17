@@ -4,6 +4,7 @@ import {
   Bookmark,
   ExternalLink,
   Filter,
+  Globe2,
   Headphones,
   Loader2,
   Pencil,
@@ -16,7 +17,14 @@ import {
 } from 'lucide-react';
 import { useApp } from '../store/store';
 import { matchesFilters, type StatusFilter } from '../lib/selection';
-import { generateQuestionsForSubjectWithAi, isAiConfigured, rewriteQuestionWithAi, type AiConfig } from '../lib/ai';
+import {
+  generateQuestionsForSubjectWithAi,
+  generateQuestionsFromWebWithAi,
+  isAiConfigured,
+  rewriteQuestionWithAi,
+  type AiConfig,
+  type WebSource,
+} from '../lib/ai';
 import { boardContextForSubject } from '../lib/boardBlueprint';
 import { masteryPercent } from '../lib/srs';
 import { flushStudyDeletes, queueQuestionDelete } from '../lib/studySync';
@@ -99,6 +107,8 @@ export function Bank() {
   const [aiTopic, setAiTopic] = useState('');
   const [aiCount, setAiCount] = useState(20);
   const [aiDifficulty, setAiDifficulty] = useState<Difficulty | 'mixed'>('mixed');
+  const [aiMode, setAiMode] = useState<'create' | 'search'>('create');
+  const [aiSources, setAiSources] = useState<WebSource[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState('');
   const [audioOpen, setAudioOpen] = useState(false);
@@ -190,11 +200,13 @@ export function Bank() {
     }
   };
 
-  const openAiGenerate = () => {
+  const openAiGenerate = (mode: 'create' | 'search' = 'create') => {
+    setAiMode(mode);
     setAiSubjectId(subjectId === 'all' ? state.subjects[0]?.id ?? '' : subjectId);
     setAiTopic('');
     setAiCount(20);
     setAiDifficulty('mixed');
+    setAiSources([]);
     setAiError('');
     setAiOpen(true);
   };
@@ -218,14 +230,28 @@ export function Bank() {
     setAiBusy(true);
     setAiError('');
     try {
-      const generated = await generateQuestionsForSubjectWithAi({
-        config,
-        subject: subject.name,
-        topic: aiTopic.trim() || undefined,
-        maxQuestions: aiCount,
-        difficulty: aiDifficulty,
-        boardContext: boardContextForSubject(subject.name),
-      });
+      const webResult =
+        aiMode === 'search'
+          ? await generateQuestionsFromWebWithAi({
+              config,
+              subject: subject.name,
+              topic: aiTopic.trim() || undefined,
+              maxQuestions: aiCount,
+              difficulty: aiDifficulty,
+              boardContext: boardContextForSubject(subject.name),
+            })
+          : null;
+      const generated =
+        webResult?.questions ??
+        (await generateQuestionsForSubjectWithAi({
+          config,
+          subject: subject.name,
+          topic: aiTopic.trim() || undefined,
+          maxQuestions: aiCount,
+          difficulty: aiDifficulty,
+          boardContext: boardContextForSubject(subject.name),
+        }));
+      if (webResult) setAiSources(webResult.sources);
       const now = new Date().toISOString();
       const questions: Question[] = generated.map((question) => ({
         id: uid('q'),
@@ -239,17 +265,20 @@ export function Bank() {
         explanation: question.explanation,
         excerpt: question.excerpt,
         difficulty: question.difficulty,
-        tags: [...new Set([...question.tags, 'ai-generated'])],
+        tags: [...new Set([...question.tags, aiMode === 'search' ? 'online-board-search' : 'ai-generated'])],
         createdAt: now,
         origin: 'generated',
       }));
       dispatch({ type: 'questions/add', questions });
       toast({
-        title: `${questions.length} AI questions added`,
-        message: `Fresh items for ${subject.name}${aiTopic.trim() ? ` · ${aiTopic.trim()}` : ''}. They are in your bank now.`,
+        title: `${questions.length} ${aiMode === 'search' ? 'board-search' : 'AI'} questions added`,
+        message:
+          aiMode === 'search'
+            ? `Based on public board-review sources for ${subject.name}. Check the sources below.`
+            : `Fresh items for ${subject.name}${aiTopic.trim() ? ` · ${aiTopic.trim()}` : ''}. They are in your bank now.`,
         tone: 'good',
       });
-      setAiOpen(false);
+      if (aiMode === 'create') setAiOpen(false);
     } catch (error) {
       setAiError(error instanceof Error ? error.message : 'The AI could not write the questions.');
     } finally {
@@ -532,7 +561,10 @@ export function Bank() {
           <Link to="/upload" className="btn btn-ghost">
             <Plus /> Generate more
           </Link>
-          <button type="button" className="btn btn-soft" onClick={openAiGenerate}>
+          <button type="button" className="btn btn-soft" onClick={() => openAiGenerate('search')}>
+            <Globe2 /> Search past exams
+          </button>
+          <button type="button" className="btn btn-soft" onClick={() => openAiGenerate('create')}>
             <Wand2 /> AI generate
           </button>
           <button type="button" className="btn btn-primary" onClick={openCreate}>
@@ -775,22 +807,48 @@ export function Bank() {
         onClose={() => {
           if (!aiBusy) setAiOpen(false);
         }}
-        title="Let AI write the whole set"
-        subtitle="Choose a subject and topic. The AI writes fresh board-style items with explanations and adds them straight to your bank."
+        title={aiMode === 'search' ? 'Search past board questions' : 'Let AI write the whole set'}
+        subtitle={
+          aiMode === 'search'
+            ? 'SkyPrep searches public BLEPP/board-review sources and previous-exam discussions, then writes fresh board-style items from the patterns it finds.'
+            : 'Choose a subject and topic. The AI writes fresh board-style items with explanations and adds them straight to your bank.'
+        }
         wide
         footer={
           <>
             <button type="button" className="btn btn-ghost" onClick={() => setAiOpen(false)} disabled={aiBusy}>
-              Cancel
+              {aiSources.length ? 'Close' : 'Cancel'}
             </button>
             <button type="button" className="btn btn-primary" onClick={() => void generateWithAi()} disabled={aiBusy || !aiSubjectId}>
-              {aiBusy ? <Loader2 size={15} className="spin" /> : <Wand2 size={15} />}
-              {aiBusy ? `Writing ${aiCount} questions…` : `Generate ${aiCount} questions`}
+              {aiBusy ? <Loader2 size={15} className="spin" /> : aiMode === 'search' ? <Globe2 size={15} /> : <Wand2 size={15} />}
+              {aiBusy
+                ? aiMode === 'search'
+                  ? `Searching and writing ${aiCount} questions…`
+                  : `Writing ${aiCount} questions…`
+                : aiMode === 'search'
+                  ? `Search & write ${aiCount}`
+                  : `Generate ${aiCount} questions`}
             </button>
           </>
         }
       >
         <div className="stack stack-3">
+          <div className="row row-wrap gap-8">
+            <button
+              type="button"
+              className={`chip ${aiMode === 'create' ? 'active' : ''}`}
+              onClick={() => { setAiMode('create'); setAiSources([]); setAiError(''); }}
+            >
+              Create new
+            </button>
+            <button
+              type="button"
+              className={`chip ${aiMode === 'search' ? 'active' : ''}`}
+              onClick={() => { setAiMode('search'); setAiSources([]); setAiError(''); }}
+            >
+              Search past board questions
+            </button>
+          </div>
           <div className="input-row">
             <div className="field">
               <label className="label" htmlFor="ai-subject">Subject</label>
@@ -829,27 +887,30 @@ export function Bank() {
             </select>
           </div>
           <div className="banner">
-            <Sparkles size={16} />
+            {aiMode === 'search' ? <Globe2 size={16} /> : <Sparkles size={16} />}
             <span className="flex-1">
-              The AI writes every item from scratch, including application and scenario questions. It follows the
-              official PRC/CHRA coverage for the chosen subject. Review them in the bank and use the wand button to
-              repair anything that feels off.
+              {aiMode === 'search'
+                ? 'The AI searches public board-review sources and previous-exam discussions, then writes fresh questions based on the patterns it finds. Sources appear below after the search.'
+                : 'The AI writes every item from scratch, including application and scenario questions. It follows the official PRC/CHRA coverage for the chosen subject. Review them in the bank and use the wand button to repair anything that feels off.'}
             </span>
           </div>
-          <div className="banner">
-            <ExternalLink size={16} />
-            <span className="flex-1">
-              Want to check actual previous board items? Search public review sources for this subject.{' '}
-              <a
-                href={`https://www.google.com/search?q=${encodeURIComponent(`${state.subjects.find((subject) => subject.id === aiSubjectId)?.name ?? 'Psychology'} Philippine board exam previous questions`)}`}
-                target="_blank"
-                rel="noreferrer"
-                style={{ fontWeight: 700, textDecoration: 'underline' }}
-              >
-                Open online search
-              </a>
-            </span>
-          </div>
+          {aiMode === 'search' && aiSources.length > 0 && (
+            <div className="banner">
+              <ExternalLink size={16} />
+              <div className="flex-1">
+                <strong>{aiSources.length} source{aiSources.length === 1 ? '' : 's'} found</strong>
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                  {aiSources.map((source) => (
+                    <li key={source.uri}>
+                      <a href={source.uri} target="_blank" rel="noreferrer" style={{ fontWeight: 600, textDecoration: 'underline' }}>
+                        {source.title || source.uri}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
           {aiError && <div className="banner warn">{aiError}</div>}
         </div>
       </Modal>

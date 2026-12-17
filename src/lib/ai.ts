@@ -488,6 +488,7 @@ interface CallOptions {
   maxOutputTokens?: number;
   videoUrl?: string;
   timeoutMs?: number;
+  webSearch?: boolean;
 }
 
 const GEMINI_TIMEOUT_MS = 45_000;
@@ -534,7 +535,8 @@ async function geminiFetch(
   apiKey: string,
   options: CallOptions,
   maxOutputTokens: number,
-  disableThinking: boolean
+  disableThinking: boolean,
+  useWebSearch = true
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? GEMINI_TIMEOUT_MS);
@@ -556,6 +558,7 @@ async function geminiFetch(
         body: JSON.stringify({
           ...(options.system ? { systemInstruction: { parts: [{ text: options.system }] } } : {}),
           contents: geminiContents(options.messages, options.videoUrl),
+          ...(options.webSearch && useWebSearch ? { tools: [{ google_search: {} }] } : {}),
           generationConfig,
         }),
       }
@@ -631,6 +634,14 @@ async function callGemini(config: AiConfig, options: CallOptions): Promise<strin
       response = await geminiFetch(model, apiKey, options, maxTokens, true);
     } catch (err) {
       return { error: err instanceof Error ? err : new Error('Gemini did not respond.') };
+    }
+    if (response.status === 400 && options.webSearch) {
+      // Some model aliases do not accept Google Search tools; retry without them.
+      try {
+        response = await geminiFetch(model, apiKey, options, maxTokens, true, false);
+      } catch (err) {
+        return { error: err instanceof Error ? err : new Error('Gemini did not respond.') };
+      }
     }
     if (response.status === 400) {
       const detail = await errorDetail(response);
@@ -1422,6 +1433,136 @@ ${boardContext ? `\nOfficial board coverage and item-writing guidance:\n${boardC
   return all.slice(0, target);
 }
 
+export interface WebSource {
+  title?: string;
+  uri: string;
+}
+
+export interface WebQuestionResult {
+  questions: GeneratedQuestion[];
+  sources: WebSource[];
+}
+
+async function callSkyPrepWebSearch(config: AiConfig, options: CallOptions): Promise<{ text: string; sources: WebSource[] }> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Online board search needs the SkyPrep AI build.');
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData.session) throw new Error('Sign in again to search for board questions.');
+  const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+    headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
+    body: {
+      model: cleanModel(config.model),
+      system: options.system,
+      messages: options.messages.filter(hasReadableContent).map((message) => ({
+        role: message.role ?? 'user',
+        content: typeof message.content === 'string' ? message.content : '',
+      })),
+      json: options.json,
+      temperature: options.temperature,
+      maxOutputTokens: options.maxOutputTokens,
+      timeoutMs: 120_000,
+      webSearch: true,
+    },
+  });
+  if (error) {
+    const detail = await proxyErrorDetail(error);
+    throw new Error(detail || error.message || 'SkyPrep AI could not search for board questions.');
+  }
+  const result = data as { text?: string; sources?: WebSource[] } | null;
+  return { text: result?.text ?? '', sources: Array.isArray(result?.sources) ? result.sources : [] };
+}
+
+async function callAiWithWebSources(
+  config: AiConfig,
+  options: CallOptions
+): Promise<{ text: string; sources: WebSource[] }> {
+  if (config.provider === 'skyprep') return callSkyPrepWebSearch(config, options);
+  if (config.provider === 'gemini') {
+    const text = await callGemini(config, { ...options, webSearch: true });
+    return { text, sources: [] };
+  }
+  throw new Error('Online board search needs SkyPrep AI or Gemini. Choose one in Settings.');
+}
+
+export async function generateQuestionsFromWebWithAi({
+  config,
+  subject,
+  topic,
+  maxQuestions,
+  difficulty = 'mixed',
+  boardContext,
+}: {
+  config: AiConfig;
+  subject: string;
+  topic?: string;
+  maxQuestions: number;
+  difficulty?: Difficulty | 'mixed';
+  boardContext?: string;
+}): Promise<WebQuestionResult> {
+  if (!isAiConfigured(config)) throw new Error('Connect SkyPrep AI or Gemini in Settings first.');
+  const target = Math.max(1, Math.min(50, Math.trunc(maxQuestions)));
+  const batchSize = Math.min(10, target);
+  const all: GeneratedQuestion[] = [];
+  const sources: WebSource[] = [];
+  const seen = new Set<string>();
+  let attempts = 0;
+
+  while (all.length < target && attempts < 6) {
+    attempts += 1;
+    const want = Math.min(batchSize, target - all.length);
+    const prompt = `You are a Philippine Psychology board exam researcher and expert item writer.
+Use Google Search to find publicly available BLEPP/board exam previous questions, review materials, exam recalls,
+and PRC board coverage for ${subject}${topic ? `, focused on ${topic}` : ''}.
+Study the recurring question patterns, high-yield facts, and the way previous board items were phrased.
+Then write ${want} NEW, exam-quality board-style questions inspired by those patterns.
+${difficulty === 'mixed' ? 'Mix easy, medium, and hard items.' : `Make every item ${difficulty}.`}
+
+Rules:
+- Do not copy any source's question or explanation verbatim. Write fresh wording.
+- Use only defensible facts from standard psychology/HR references and reputable review sources.
+- Include application and scenario items, not only recall.
+- Every multiple-choice item needs exactly four parallel, plausible options and one clearly correct answer.
+- Never use "all of the above" or "none of the above".
+- Vary the position of the correct answer.
+- Every explanation must say why the answer is right and why the strongest distractor is wrong.
+- Do not repeat a concept already covered in this set.
+
+Return a JSON array only. Each item must look like:
+{"type":"mcq","stem":"...","choices":["...","...","...","..."],"answer":0,"explanation":"...","difficulty":"easy|medium|hard"}
+For true/false use:
+{"type":"truefalse","stem":"True or False: ...","choices":["True","False"],"answer":0,"explanation":"...","difficulty":"easy|medium|hard"}
+The answer is a zero-based index into choices.
+Subject: ${subject}
+${topic ? `Topic: ${topic}` : 'Cover the major areas of the subject.'}
+${boardContext ? `
+Official board coverage and item-writing guidance:
+${boardContext}` : ''}`;
+    const result = await callAiWithWebSources(config, {
+      messages: [{ role: 'user', content: prompt }],
+      json: false,
+      temperature: 0.4,
+      maxOutputTokens: 8192,
+    });
+    for (const source of result.sources) {
+      if (!source.uri || sources.some((item) => item.uri === source.uri)) continue;
+      sources.push(source);
+    }
+    for (const question of parseAiQuestions(result.text, config.provider)) {
+      const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      all.push(question);
+      if (all.length >= target) break;
+    }
+    if (all.length < target && all.length === 0 && attempts >= 2) {
+      throw new Error('The AI could not find usable previous board questions. Try a broader subject or topic.');
+    }
+  }
+
+  if (!all.length) throw new Error('The AI did not return any complete, usable questions from the web search.');
+  return { questions: all.slice(0, target), sources: sources.slice(0, 12) };
+}
+
 export async function generateQuestionsWithAi({
   config,
   text,
@@ -1430,6 +1571,7 @@ export async function generateQuestionsWithAi({
   maxQuestions,
   difficulty = 'mixed',
   boardContext = boardContextForSubject(subject),
+  extractQuestions = false,
 }: {
   config: AiConfig;
   text: string;
@@ -1438,6 +1580,7 @@ export async function generateQuestionsWithAi({
   maxQuestions: number;
   difficulty?: Difficulty | 'mixed';
   boardContext?: string;
+  extractQuestions?: boolean;
 }): Promise<GeneratedQuestion[]> {
   const chunks = chunkText(text);
   if (!chunks.length) throw new Error('There is not enough readable text to send to the AI.');
@@ -1446,16 +1589,17 @@ export async function generateQuestionsWithAi({
   const seen = new Set<string>();
 
   for (const chunk of chunks) {
-    const prompt = `You are an expert item writer and content analyst for a Psychology board exam and CHRA certification.
-Use ONLY the reading material below. Do not invent facts that are not supported by it.
-
-STEP 1 — EXTRACT AND ANALYZE
-Before writing anything, analyze the material:
-- identify the central concepts, definitions, key terms, authors, dates, processes, and comparisons
-- notice examples, applications, exceptions, and likely exam traps
-- separate what is essential from what is background detail
-
-STEP 2 — WRITE FRESH QUESTIONS
+    const stepTwo = extractQuestions
+      ? `STEP 2 — COPY THE QUESTIONS FROM THE VIDEO
+The transcript is usually a review video that already contains a quiz. Copy up to ${perChunk} questions exactly
+as they appear in the transcript, in their original order.
+- Preserve the exact question stems and answer choices. Clean only obvious speech-to-text errors.
+- If the video states the answer ("The answer is B" or "Answer: trephination"), map it to the correct zero-based index.
+- Preserve the video's explanation for the answer. If the video gives no explanation, add a short accurate one.
+- Do not invent extra questions or extra choices. If there are fewer explicit questions than requested, return only
+  the questions that are actually in the video.
+- If the transcript contains no explicit quiz questions, write fresh questions from the lecture content instead.`
+      : `STEP 2 — WRITE FRESH QUESTIONS
 Create up to ${perChunk} board-style questions from that analysis. ${difficulty === 'mixed' ? 'Mix easy, medium, and hard items.' : `Make every item ${difficulty}.`}
 - multiple-choice questions with exactly 4 plausible options, including application or scenario questions
 - true/false questions where the statement is clearly true or false according to the material
@@ -1465,7 +1609,17 @@ as clues about what the source considers important. Write every question and exp
 ${boardContext ? `\nBoard coverage to prioritize:\n${boardContext}\n` : ''}
 
 At least one third of the questions should be application or scenario questions: set "type": "application" and
-ask the student to use the lesson in a new situation, not just recall a definition.
+ask the student to use the lesson in a new situation, not just recall a definition.`;
+    const prompt = `You are an expert item writer and content analyst for a Psychology board exam and CHRA certification.
+Use ONLY the reading material below. Do not invent facts that are not supported by it.
+
+STEP 1 — EXTRACT AND ANALYZE
+Before writing anything, analyze the material:
+- identify the central concepts, definitions, key terms, authors, dates, processes, and comparisons
+- notice examples, applications, exceptions, and likely exam traps
+- separate what is essential from what is background detail
+
+${stepTwo}
 
 QUALITY CHECK BEFORE RETURNING
 Re-read every item and delete it if any of these are true:
