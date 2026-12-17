@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, ExternalLink, Loader2, Play, Sparkles, Wand2, Youtube } from 'lucide-react';
 import { useApp } from '../store/store';
@@ -16,24 +16,62 @@ import { uid } from '../lib/utils';
 import type { Difficulty, Question, SourceDoc } from '../types';
 
 const COUNTS = [10, 20, 30];
+const VIDEO_DRAFT_KEY = 'skyprep:video-review-draft';
+
+type VideoDraft = {
+  url: string;
+  transcript: string;
+  status: 'idle' | 'running' | 'done' | 'error';
+  startedAt: number;
+};
+
+function readVideoDraft(): VideoDraft | null {
+  try {
+    const raw = localStorage.getItem(VIDEO_DRAFT_KEY);
+    return raw ? (JSON.parse(raw) as VideoDraft) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveVideoDraft(draft: VideoDraft) {
+  try {
+    localStorage.setItem(VIDEO_DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // Storage can be unavailable in private browsing; transcription still works.
+  }
+}
 
 export function VideoReview() {
   const { state, dispatch } = useApp();
   const toast = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const initialDraft = useMemo(() => readVideoDraft(), []);
   const active = state.subjects.filter((subject) => subject.active);
   const requestedSubject = searchParams.get('subject') ?? '';
-  const [url, setUrl] = useState(searchParams.get('url') ?? '');
+  const requestedUrl = searchParams.get('url') ?? '';
+  const [url, setUrl] = useState(requestedUrl || initialDraft?.url || '');
   const [subjectId, setSubjectId] = useState(
     active.some((subject) => subject.id === requestedSubject) ? requestedSubject : active[0]?.id ?? ''
   );
   const [count, setCount] = useState(20);
   const [difficulty, setDifficulty] = useState<Difficulty | 'mixed'>('mixed');
-  const [transcript, setTranscript] = useState('');
+  const [transcript, setTranscript] = useState(
+    initialDraft && initialDraft.url === (requestedUrl || initialDraft.url) ? initialDraft.transcript : ''
+  );
   const [busy, setBusy] = useState<'transcribe' | 'generate' | null>(null);
-  const [step, setStep] = useState('');
+  const [step, setStep] = useState(
+    initialDraft?.transcript && initialDraft.status === 'done'
+      ? `Transcript restored · ${wordCount(initialDraft.transcript).toLocaleString()} words.`
+      : ''
+  );
   const [error, setError] = useState('');
+  const [elapsed, setElapsed] = useState(0);
+  const startedAtRef = useRef<number | null>(
+    initialDraft?.status === 'running' ? initialDraft.startedAt : null
+  );
+  const resumedRef = useRef(false);
   const videoId = youtubeVideoId(url);
   const subject = active.find((item) => item.id === subjectId);
   const config: AiConfig = useMemo(
@@ -48,6 +86,29 @@ export function VideoReview() {
   const aiReady = isAiConfigured(config);
   const canTranscribe = aiReady && (config.provider === 'gemini' || config.provider === 'skyprep');
 
+  useEffect(() => {
+    if (busy !== 'transcribe') {
+      setElapsed(0);
+      return;
+    }
+    const started = startedAtRef.current ?? Date.now();
+    startedAtRef.current = started;
+    setElapsed(Math.floor((Date.now() - started) / 1000));
+    const timer = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
+  useEffect(() => {
+    saveVideoDraft({
+      url,
+      transcript,
+      status: busy === 'transcribe' ? 'running' : error ? 'error' : transcript ? 'done' : 'idle',
+      startedAt: startedAtRef.current ?? 0,
+    });
+  }, [url, transcript, busy, error]);
+
   const transcribe = async () => {
     if (!videoId) {
       setError('Paste a valid YouTube link first.');
@@ -57,6 +118,7 @@ export function VideoReview() {
       setError('Connect SkyPrep AI or Gemini in Settings, or paste a transcript below and generate from it.');
       return;
     }
+    startedAtRef.current = Date.now();
     setBusy('transcribe');
     setError('');
     setStep('SkyPrep AI is watching the video and writing a study transcript…');
@@ -68,9 +130,21 @@ export function VideoReview() {
       setError(err instanceof Error ? err.message : 'The video could not be transcribed.');
       setStep('');
     } finally {
+      startedAtRef.current = null;
       setBusy(null);
     }
   };
+
+  useEffect(() => {
+    if (resumedRef.current || !initialDraft || initialDraft.status !== 'running') return;
+    if (initialDraft.url !== url || Date.now() - initialDraft.startedAt > 10 * 60 * 1000) return;
+    resumedRef.current = true;
+    if (aiReady && videoId) {
+      void transcribe();
+    } else {
+      setError('Transcription was interrupted. Tap Transcribe video to resume.');
+    }
+  }, [aiReady, initialDraft, url, videoId]);
 
   const generate = async () => {
     if (!subject) {
@@ -206,7 +280,7 @@ export function VideoReview() {
             <div className="row row-wrap gap-8">
               <button type="button" className="btn btn-primary" onClick={() => void transcribe()} disabled={!videoId || busy !== null || !canTranscribe}>
                 {busy === 'transcribe' ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}
-                {busy === 'transcribe' ? 'Transcribing…' : 'Transcribe video'}
+                {busy === 'transcribe' ? `Transcribing… ${elapsed}s` : 'Transcribe video'}
               </button>
               {videoId && (
                 <a className="btn btn-ghost" href={`https://www.youtube.com/watch?v=${videoId}`} target="_blank" rel="noreferrer">

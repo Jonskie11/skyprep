@@ -460,11 +460,6 @@ export function Assistant() {
               event.target.value = '';
             }}
           />
-          <p className="tiny muted chat-footnote">
-            Press Enter to send, Shift + Enter for a new line. Attach up to 3 files. Documents are read on this device;
-            photos are sent to your AI provider only when you send the message.
-            {!imagesSupported && ' The built-in model reads documents but not images; switch to Gemini, OpenAI, or Claude for photos.'}
-          </p>
         </div>
 
         <aside className="stack stack-4">
