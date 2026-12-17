@@ -122,10 +122,13 @@ function wavBlob(audio: Float32Array, samplingRate: number): Blob {
 let preloadPromise: Promise<void> | null = null;
 let preloadInFlight = false;
 
-/** Loads the neural model without generating audio, so the first Listen starts fast. */
-export function preloadBuiltinVoice(onProgress?: Progress): Promise<void> {
+/** Loads the neural model and selected voice without generating audio, so the first Listen starts fast. */
+export function preloadBuiltinVoice(onProgress?: Progress, voiceIds?: string[]): Promise<void> {
   if (preloadPromise) return preloadPromise;
   const id = ++requestId;
+  const requested = (voiceIds ?? BUILTIN_VOICES.map((voice) => voice.id)).filter((voiceId) =>
+    BUILTIN_VOICES.some((voice) => voice.id === voiceId)
+  );
   preloadInFlight = true;
   preloadPromise = new Promise<AudioResult>((resolve, reject) => {
     pending.set(id, {
@@ -139,7 +142,7 @@ export function preloadBuiltinVoice(onProgress?: Progress): Promise<void> {
     ensureWorker().postMessage({
       type: 'preload',
       id,
-      voices: BUILTIN_VOICES.map((voice) => voice.id),
+      voices: requested.length ? requested : [BUILTIN_VOICES[0].id],
       modelBase: absolute(`${BASE}models/`),
       wasmUrl: absolute(wasmAsset),
       mjsUrl: absolute(mjsAsset),

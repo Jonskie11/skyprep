@@ -16,7 +16,8 @@ export function VoiceWarmup() {
     let active = true;
     const start = () => {
       if (!active || !shouldPreload()) return;
-      void preloadBuiltinVoice().catch(() => {});
+      const settings = loadTtsSettings();
+      void preloadBuiltinVoice(undefined, [settings.builtinVoice]).catch(() => {});
     };
     const timer = window.setTimeout(start, 800);
     const onSettings = (event: Event) => {

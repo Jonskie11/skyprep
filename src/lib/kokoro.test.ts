@@ -33,15 +33,15 @@ describe('built-in voice preload', () => {
     });
 
     const { preloadBuiltinVoice } = await import('./kokoro');
-    const first = preloadBuiltinVoice();
-    const second = preloadBuiltinVoice();
+    const first = preloadBuiltinVoice(undefined, ['af_heart']);
+    const second = preloadBuiltinVoice(undefined, ['bf_emma']);
 
     expect(second).toBe(first);
     await expect(first).resolves.toBeUndefined();
     expect(worker.messages).toHaveLength(1);
     expect(worker.messages[0]).toMatchObject({
       type: 'preload',
-      voices: ['af_heart', 'af_bella', 'am_michael', 'bf_emma'],
+      voices: ['af_heart'],
     });
   });
 });
