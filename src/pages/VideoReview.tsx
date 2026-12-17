@@ -249,16 +249,31 @@ export function VideoReview() {
             ? `Could not read the choices from the video. Writing ${count} questions from the transcript…`
             : `Writing ${count} fresh board-style questions from the video transcript…`
         );
-        generated = await generateQuestionsWithAi({
-          config,
-          text: transcript,
-          title: `YouTube review · ${videoId || 'video'}`,
-          subject: subject.name,
-          maxQuestions: count,
-          difficulty,
-          boardContext: boardContextForSubject(subject.name),
-          extractQuestions: questionMode === 'copy',
-        });
+        try {
+          generated = await generateQuestionsWithAi({
+            config,
+            text: transcript,
+            title: `YouTube review · ${videoId || 'video'}`,
+            subject: subject.name,
+            maxQuestions: count,
+            difficulty,
+            boardContext: boardContextForSubject(subject.name),
+            extractQuestions: questionMode === 'copy',
+          });
+        } catch (err) {
+          if (questionMode !== 'copy') throw err;
+          setStep(`No copyable quiz found. Writing ${count} fresh questions from the transcript…`);
+          generated = await generateQuestionsWithAi({
+            config,
+            text: transcript,
+            title: `YouTube review · ${videoId || 'video'}`,
+            subject: subject.name,
+            maxQuestions: count,
+            difficulty,
+            boardContext: boardContextForSubject(subject.name),
+            extractQuestions: false,
+          });
+        }
       }
       if (!generated.length) throw new Error('The AI did not return usable questions from this transcript.');
       const now = new Date().toISOString();

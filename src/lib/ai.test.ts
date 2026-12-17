@@ -545,4 +545,14 @@ describe('video transcript extraction', () => {
     expect(questions[0].answer).toBe(1);
     expect(questions[99].stem).toBe('Stem 100?');
   });
+
+  it('handles choices without punctuation between them', () => {
+    const transcript =
+      'Question 1. Which cluster includes antisocial personality disorder? A. cluster C B. cluster D C. cluster A D. cluster B The answer is D, cluster B. Cluster B is dramatic and erratic.';
+    const questions = extractQuestionsFromTranscript(transcript, 10);
+
+    expect(questions).toHaveLength(1);
+    expect(questions[0].choices).toEqual(['cluster C', 'cluster D', 'cluster A', 'cluster B']);
+    expect(questions[0].answer).toBe(3);
+  });
 });

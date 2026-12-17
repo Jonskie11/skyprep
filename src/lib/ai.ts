@@ -1615,6 +1615,20 @@ ${boardContext}` : ''}`;
   return { questions: all.slice(0, target), sources: sources.slice(0, 12) };
 }
 
+function transcriptChoiceLabels(segment: string): RegExpMatchArray[] {
+  const candidates = [...segment.matchAll(/\b([A-D])\b\s*[.,)]\s*/g)];
+  const picked: RegExpMatchArray[] = [];
+  let expected = 0;
+  for (const candidate of candidates) {
+    const letter = candidate[1].toUpperCase().charCodeAt(0) - 65;
+    if (letter !== expected) continue;
+    picked.push(candidate);
+    expected += 1;
+    if (expected === 4) break;
+  }
+  return picked;
+}
+
 export function extractQuestionsFromTranscript(text: string, maxQuestions: number): GeneratedQuestion[] {
   const normalized = text.replace(/\s+/g, ' ').trim();
   const labels = [...normalized.matchAll(/\bQuestion\s+(?:\d+|[a-z]+)\s*[.:]?\s*/gi)];
@@ -1628,7 +1642,7 @@ export function extractQuestionsFromTranscript(text: string, maxQuestions: numbe
     const segment = normalized.slice(start, end).trim();
     if (!segment) continue;
 
-    const choices = [...segment.matchAll(/(?:^|[.!?]\s+)([A-D])\s*[.,)]\s*/g)].slice(0, 4);
+    const choices = transcriptChoiceLabels(segment);
     if (choices.length !== 4) continue;
     const choiceStart = choices[0].index ?? 0;
     const stemEnd = /[.!?]/.test(segment[choiceStart] ?? '') ? choiceStart + 1 : choiceStart;
@@ -1654,11 +1668,11 @@ export function extractQuestionsFromTranscript(text: string, maxQuestions: numbe
     const answer = segment.match(/(?:The\s+)?(?:correct\s+)?answer\s*(?:is|:)\s*(?:letter\s*)?([A-D])\b/i);
     if (!answer) continue;
     const answerIndex = answer[1].toUpperCase().charCodeAt(0) - 65;
-    const explanation = segment
-      .slice((answer.index ?? 0) + answer[0].length)
-      .trim()
-      .replace(/^[,.;:\s-]+/, '');
-    if (!explanation) continue;
+    const explanation =
+      segment
+        .slice((answer.index ?? 0) + answer[0].length)
+        .trim()
+        .replace(/^[,.;:\s-]+/, '') || `The video identifies ${values[answerIndex]} as the correct answer.`;
 
     const key = stem.toLowerCase().replace(/\s+/g, ' ').trim();
     if (!key || seen.has(key)) continue;
