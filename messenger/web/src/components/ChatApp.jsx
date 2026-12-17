@@ -1,0 +1,2692 @@
+import { parentStorage, storage } from '../storage.js';
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { io } from 'socket.io-client';
+import {
+  ArrowLeft,
+  Bell,
+  BellOff,
+  Bookmark,
+  Check,
+  CheckCheck,
+  Cloud,
+  Copy,
+  Download,
+  FileText,
+  Forward,
+  Heart,
+  Image as ImageIcon,
+  LoaderCircle,
+  LockKeyhole,
+  LogOut,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  Mic,
+  MicOff,
+  MoreHorizontal,
+  MoreVertical,
+  Palette,
+  Paperclip,
+  Pencil,
+  Phone,
+  PhoneIncoming,
+  PhoneMissed,
+  PhoneOff,
+  PhoneOutgoing,
+  Plus,
+  QrCode,
+  Reply,
+  Save,
+  Search,
+  Send,
+  ShieldCheck,
+  SmilePlus,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  Video,
+  VideoOff,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { API_BASE, api, fileUrl, formatBytes, formatTime, setToken } from '../api.js';
+import { clearSupabaseSession } from '../supabase.js';
+import { Avatar } from './Avatar.jsx';
+import { StoriesRail, StoryComposer, StoryViewer } from './Stories.jsx';
+import { decryptConversation, decryptFile, decryptMessage } from '../e2e.js';
+import { PinLock } from './PinLock.jsx';
+import { clearTrustedDevice } from '../chatPin.js';
+import { ChatBackground, BACKGROUND_PRESETS } from './ChatBackground.jsx';
+import { playChatChime, playReactionPop, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
+import {
+  BuddyQrPanel,
+  ContactCard,
+  DevotionCard,
+  DevotionModal,
+  ForwardModal,
+  QrCode as QrImage,
+  copyText,
+  encodeBuddy,
+} from './MessageExtras.jsx';
+
+const TURN_URL = import.meta.env.VITE_TURN_URL || '';
+const TURN_USER = import.meta.env.VITE_TURN_USER || 'openrelayproject';
+const TURN_PASS = import.meta.env.VITE_TURN_PASS || 'openrelayproject';
+const TURN_FALLBACK = [];
+const STUN_FALLBACK = [
+  'stun:stun.l.google.com:19302',
+  'stun:stun1.l.google.com:19302',
+  'stun:stun.cloudflare.com:3478',
+  'stun:global.stun.twilio.com:3478',
+];
+const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🎉', '💯', '👏', '😍', '🤔'];
+const NICKNAMES_KEY = 'skychat.nicknames';
+
+function formatCallDuration(seconds = 0) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours) return `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return `${minutes}:${String(secs).padStart(2, '0')}`;
+}
+
+function validTurnUrl(url) {
+  if (!/^(stuns?|turns?):/i.test(url)) return false;
+  const port = url.match(/:(\d+)(?:\?|$)/);
+  return !port || (Number(port[1]) > 0 && Number(port[1]) <= 65535);
+}
+
+function turnUrls() {
+  const configured = TURN_URL.split(',')
+    .map((url) => url.trim())
+    .filter(validTurnUrl);
+  return configured.length ? configured : TURN_FALLBACK;
+}
+
+function rtcConfiguration() {
+  const turnServers = turnUrls();
+  const iceServers = [
+    { urls: STUN_FALLBACK },
+    ...(turnServers.length ? [{ urls: turnServers, username: TURN_USER, credential: TURN_PASS }] : []),
+  ];
+  return {
+    iceServers,
+    iceCandidatePoolSize: 10,
+    iceTransportPolicy: 'all',
+    bundlePolicy: 'max-bundle',
+    rtcpMuxPolicy: 'require',
+  };
+}
+
+const CONVERSATION_CACHE = 'skychat.cache.conversations';
+const MESSAGE_CACHE_PREFIX = 'skychat.cache.messages.';
+const CACHE_LIMIT = 200;
+
+function readCache(key) {
+  try {
+    const raw = storage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(key, value) {
+  try {
+    storage.setItem(key, JSON.stringify(value));
+  } catch {
+    // A full or unavailable cache must not stop live chat.
+  }
+}
+
+function cacheMessages(conversationId, messages) {
+  if (!conversationId || !Array.isArray(messages)) return;
+  writeCache(`${MESSAGE_CACHE_PREFIX}${conversationId}`, messages.slice(-CACHE_LIMIT));
+}
+
+function cacheMessage(conversationId, message) {
+  if (!conversationId || !message?.id) return;
+  const key = `${MESSAGE_CACHE_PREFIX}${conversationId}`;
+  const cached = readCache(key);
+  const list = Array.isArray(cached) ? cached : [];
+  if (list.some((item) => item.id === message.id)) return;
+  cacheMessages(conversationId, [...list, message]);
+}
+
+function removeCachedMessage(conversationId, messageId) {
+  if (!conversationId || !messageId) return;
+  const key = `${MESSAGE_CACHE_PREFIX}${conversationId}`;
+  const cached = readCache(key);
+  if (!Array.isArray(cached)) return;
+  cacheMessages(conversationId, cached.filter((message) => message.id !== messageId));
+}
+
+function removeCachedConversation(conversationId) {
+  if (!conversationId) return;
+  try {
+    storage.removeItem(`${MESSAGE_CACHE_PREFIX}${conversationId}`);
+  } catch {
+    // Cache cleanup is best effort.
+  }
+  const cached = readCache(CONVERSATION_CACHE);
+  if (Array.isArray(cached)) {
+    writeCache(CONVERSATION_CACHE, cached.filter((conversation) => conversation.id !== conversationId));
+  }
+}
+
+function readChatBackground(conversationId) {
+  try {
+    const raw = storage.getItem(`skychat.chatbg.${conversationId}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeMessage(list, message) {
+  if (!message) return list;
+  if (list.some((item) => item.id === message.id)) return list;
+  return [...list, message].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+}
+
+export function ChatApp({ token, user, onUserChange }) {
+  const embedded = window.parent !== window;
+  const [conversations, setConversations] = useState([]);
+  const [activeId, setActiveId] = useState('');
+  const [messages, setMessages] = useState([]);
+  const [draft, setDraft] = useState('');
+  const [attachments, setAttachments] = useState([]);
+  const [sending, setSending] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [typing, setTyping] = useState('');
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  const [newChat, setNewChat] = useState(false);
+  const [newChatTab, setNewChatTab] = useState('search');
+  const [search, setSearch] = useState('');
+  const [people, setPeople] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [buddyCodeInput, setBuddyCodeInput] = useState('');
+  const [buddyCodeBusy, setBuddyCodeBusy] = useState(false);
+  const [mobileList, setMobileList] = useState(true);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [nickname, setNickname] = useState(user.name || '');
+  const [nicknameBusy, setNicknameBusy] = useState(false);
+  const [nicknameError, setNicknameError] = useState('');
+  const [signingOut, setSigningOut] = useState(false);
+  const [replyTo, setReplyTo] = useState(null);
+  const [actionMessage, setActionMessage] = useState(null);
+  const [forwarding, setForwarding] = useState(null);
+  const [devotionOpen, setDevotionOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const [locked, setLocked] = useState(true);
+  const [bgOpen, setBgOpen] = useState(false);
+  const [chatBg, setChatBg] = useState(null);
+  const [deleteChatOpen, setDeleteChatOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [rowMenu, setRowMenu] = useState('');
+  const [soundOn, setSoundOn] = useState(() => storage.getItem('skychat.sound') !== 'off');
+  const [stories, setStories] = useState([]);
+  const [storiesLoading, setStoriesLoading] = useState(false);
+  const [storyComposer, setStoryComposer] = useState(false);
+  const [storyView, setStoryView] = useState(null);
+  const [call, setCall] = useState(null);
+  const [callMinimized, setCallMinimized] = useState(false);
+  const [embeddedActive, setEmbeddedActive] = useState(true);
+  const [cameras, setCameras] = useState([]);
+  const [muted, setMuted] = useState(false);
+  const [cameraOff, setCameraOff] = useState(false);
+  const [mediaViewer, setMediaViewer] = useState(null);
+  const [contactNicknames, setContactNicknames] = useState(() => {
+    try {
+      return JSON.parse(storage.getItem(NICKNAMES_KEY) || '{}');
+    } catch {
+      return {};
+    }
+  });
+  const [nicknameOpen, setNicknameOpen] = useState(false);
+  const [nicknameDraft, setNicknameDraft] = useState('');
+  const [messageSearch, setMessageSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [savedIds, setSavedIds] = useState([]);
+  const [savedOpen, setSavedOpen] = useState(false);
+  const [mutedChats, setMutedChats] = useState(() => {
+    try {
+      return JSON.parse(storage.getItem('skychat.muted') || '[]');
+    } catch {
+      return [];
+    }
+  });
+
+  const socketRef = useRef(null);
+  const activeIdRef = useRef('');
+  const conversationsRef = useRef([]);
+  const mutedChatsRef = useRef(mutedChats);
+  const actionMessageRef = useRef(null);
+  const composerRef = useRef(null);
+  const messagesRef = useRef(null);
+  const fileRef = useRef(null);
+  const mediaRef = useRef(null);
+  const pickerOpenRef = useRef(false);
+  const pickerGuardUntilRef = useRef(0);
+  const typingTimer = useRef(0);
+  const pcRef = useRef(null);
+  const localStreamRef = useRef(null);
+  const audioSenderRef = useRef(null);
+  const remoteStreamRef = useRef(null);
+  const callRef = useRef(null);
+  const callTimeoutRef = useRef(0);
+  const toastTimerRef = useRef(0);
+  const lockedRef = useRef(true);
+  lockedRef.current = locked;
+  const pendingIce = useRef([]);
+  const remoteVideoRef = useRef(null);
+  const localVideoRef = useRef(null);
+  const contactNicknamesRef = useRef(contactNicknames);
+  const embeddedActiveRef = useRef(true);
+  embeddedActiveRef.current = embeddedActive;
+  const longPressRef = useRef({ timer: 0, x: 0, y: 0, fired: false });
+
+  const active = conversations.find((conversation) => conversation.id === activeId) || null;
+  const activePeer = active?.peer || null;
+  const attachmentPreviews = useMemo(() => {
+    if (!attachments.length || typeof URL === 'undefined') return [];
+    return attachments.map((file) => ({
+      file,
+      type: file.type,
+      url: URL.createObjectURL(file),
+    }));
+  }, [attachments]);
+
+  useEffect(() => {
+    return () => {
+      attachmentPreviews.forEach((preview) => URL.revokeObjectURL(preview.url));
+    };
+  }, [attachmentPreviews]);
+
+  const pickerGuardActive = () =>
+    pickerOpenRef.current || Date.now() < pickerGuardUntilRef.current;
+
+  const beginFilePick = (ref) => {
+    pickerOpenRef.current = true;
+    pickerGuardUntilRef.current = Date.now() + 2 * 60_000;
+    if (ref.current) {
+      ref.current.value = '';
+      ref.current.click();
+    }
+  };
+
+  const finishFilePick = () => {
+    pickerOpenRef.current = false;
+    pickerGuardUntilRef.current = Date.now() + 2500;
+  };
+
+  const chooseAttachments = (event) => {
+    finishFilePick();
+    const picked = Array.from(event.target.files || []);
+    if (!picked.length) return;
+    setAttachments((current) => [...current, ...picked]);
+    event.target.value = '';
+  };
+
+  const removeAttachment = (index) => {
+    setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index));
+  };
+
+  const clearAttachments = () => {
+    setAttachments([]);
+    if (fileRef.current) fileRef.current.value = '';
+    if (mediaRef.current) mediaRef.current.value = '';
+  };
+  const displayName = (conversation) => contactNicknames[conversation?.id] || conversation?.peer?.name || 'Someone';
+  const activeDisplayName = displayName(active);
+  const activePeerDisplay = activePeer ? { ...activePeer, name: activeDisplayName } : activePeer;
+
+  const setCallState = (next) => {
+    callRef.current = next;
+    setCall(next);
+  };
+
+  const showToast = (message, duration = 3800) => {
+    window.clearTimeout(toastTimerRef.current);
+    setToast(message);
+    toastTimerRef.current = window.setTimeout(() => setToast(''), duration);
+  };
+
+  useEffect(() => {
+    setNickname(user.name || '');
+  }, [user.name]);
+
+  const saveNickname = async () => {
+    const next = nickname.trim().replace(/\s+/g, ' ');
+    if (!next) {
+      setNicknameError('Add a nickname first.');
+      return;
+    }
+    if (next === user.name) {
+      setProfileOpen(false);
+      return;
+    }
+    setNicknameBusy(true);
+    setNicknameError('');
+    try {
+      const result = await api('/api/me', { method: 'PATCH', body: { nickname: next } });
+      onUserChange?.(result.user);
+      setNickname(result.user?.name || next);
+      setProfileOpen(false);
+      showToast('Nickname saved.');
+    } catch (error) {
+      setNicknameError(error instanceof Error ? error.message : 'Could not save the nickname.');
+    } finally {
+      setNicknameBusy(false);
+    }
+  };
+
+  const openContactNickname = () => {
+    if (!active) return;
+    setNicknameDraft(contactNicknames[active.id] || '');
+    setNicknameOpen(true);
+  };
+
+  const saveContactNickname = () => {
+    if (!active) return;
+    const next = nicknameDraft.trim().replace(/\s+/g, ' ');
+    setContactNicknames((current) => {
+      const map = { ...current };
+      if (next) map[active.id] = next;
+      else delete map[active.id];
+      storage.setItem(NICKNAMES_KEY, JSON.stringify(map));
+      return map;
+    });
+    setNicknameOpen(false);
+    showToast(next ? 'Contact nickname saved.' : 'Contact nickname cleared.');
+  };
+
+  const signOut = async () => {
+    setSigningOut(true);
+    try {
+      await clearTrustedDevice(user.id);
+      await clearSupabaseSession();
+    } finally {
+      setToken('');
+      if (window.parent !== window) {
+        window.parent.postMessage({ type: 'skychat:signout' }, '*');
+      }
+      setProfileOpen(false);
+      window.location.reload();
+    }
+  };
+
+  const loadConversations = useCallback(async () => {
+    if (lockedRef.current) return;
+    try {
+      const result = await api('/api/conversations');
+      writeCache(CONVERSATION_CACHE, result.conversations);
+      const decrypted = await Promise.all(
+        result.conversations.map((conversation) => decryptConversation(conversation, user.id))
+      );
+      setConversations(decrypted);
+    } catch (err) {
+      const cached = readCache(CONVERSATION_CACHE);
+      if (Array.isArray(cached) && cached.length) {
+        const decrypted = (await Promise.all(
+          cached.map((conversation) => decryptConversation(conversation, user.id).catch(() => null))
+        )).filter(Boolean);
+        setConversations(decrypted);
+        setError('You are offline. Showing your saved conversations.');
+      } else {
+        setError(err.message);
+      }
+    }
+  }, [user.id]);
+
+  const loadStories = useCallback(async () => {
+    if (lockedRef.current) return;
+    setStoriesLoading(true);
+    try {
+      const result = await api('/api/stories');
+      setStories(result.stories);
+    } catch {
+      setStories([]);
+    } finally {
+      setStoriesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (locked) return;
+    loadConversations();
+    loadStories();
+  }, [locked, loadConversations, loadStories]);
+
+  useEffect(() => {
+    if (!locked) return;
+    setActiveId('');
+    activeIdRef.current = '';
+    setMessages([]);
+    setActionMessage(null);
+    setReplyTo(null);
+    setMobileList(true);
+  }, [locked]);
+
+  useEffect(() => {
+    setRowMenu('');
+  }, [activeId]);
+
+  useEffect(() => {
+    if (!rowMenu) return undefined;
+    const closeMenu = (event) => {
+      if (!event.target.closest('.conversation-more-wrap')) setRowMenu('');
+    };
+    document.addEventListener('pointerdown', closeMenu);
+    return () => document.removeEventListener('pointerdown', closeMenu);
+  }, [rowMenu]);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return undefined;
+    const syncHeight = () => {
+      document.documentElement.style.setProperty('--chat-app-height', `${Math.round(viewport.height)}px`);
+    };
+    syncHeight();
+    viewport.addEventListener('resize', syncHeight);
+    viewport.addEventListener('scroll', syncHeight);
+    return () => {
+      viewport.removeEventListener('resize', syncHeight);
+      viewport.removeEventListener('scroll', syncHeight);
+      document.documentElement.style.removeProperty('--chat-app-height');
+    };
+  }, []);
+
+  useEffect(() => {
+    const onMessage = (event) => {
+      if (event.data?.type === 'skychat:lock' && !pickerGuardActive() && !callRef.current) setLocked(true);
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (!pickerGuardActive() && !callRef.current) setLocked(true);
+        return;
+      }
+      if (pickerOpenRef.current) {
+        pickerOpenRef.current = false;
+        pickerGuardUntilRef.current = Date.now() + 2500;
+      }
+    };
+    const onFocus = () => {
+      if (!pickerOpenRef.current) return;
+      // Keep the picker guard through the focus event; some mobile pickers
+      // fire focus before the selected file reaches onChange.
+      pickerGuardUntilRef.current = Date.now() + 2500;
+    };
+    const onGesture = () => unlockChatSound();
+    window.addEventListener('message', onMessage);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pointerdown', onGesture, { once: true });
+    window.addEventListener('keydown', onGesture, { once: true });
+    return () => {
+      window.removeEventListener('message', onMessage);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!activeId) {
+      setChatBg(null);
+      return undefined;
+    }
+    let cancelled = false;
+    const shared = conversations.find((item) => item.id === activeId)?.theme || null;
+    if (shared) {
+      setChatBg((current) => (JSON.stringify(current) === JSON.stringify(shared) ? current : shared));
+      try {
+        const raw = JSON.stringify(shared);
+        storage.setItem(`skychat.chatbg.${activeId}`, raw);
+        if (embedded) void parentStorage.setItem(`skychat.chatbg.${activeId}`, raw);
+      } catch {
+        /* keep the live copy */
+      }
+      return undefined;
+    }
+    setChatBg(readChatBackground(activeId));
+    if (embedded) {
+      parentStorage.getItem(`skychat.chatbg.${activeId}`).then((raw) => {
+        if (cancelled || !raw) return;
+        try {
+          setChatBg(JSON.parse(raw));
+        } catch {
+          /* keep the local copy */
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId, embedded, conversations]);
+
+  useEffect(() => {
+    setSearchOpen(false);
+    setMessageSearch('');
+    if (!activeId) {
+      setSavedIds([]);
+      return;
+    }
+    try {
+      setSavedIds(JSON.parse(storage.getItem(`skychat.saved.${activeId}`) || '[]'));
+    } catch {
+      setSavedIds([]);
+    }
+  }, [activeId]);
+
+  useEffect(() => {
+    mutedChatsRef.current = mutedChats;
+  }, [mutedChats]);
+
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  useEffect(() => {
+    actionMessageRef.current = actionMessage;
+  }, [actionMessage]);
+
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  useEffect(() => {
+    contactNicknamesRef.current = contactNicknames;
+  }, [contactNicknames]);
+
+  useEffect(() => {
+    const socket = io(API_BASE, { auth: { token }, transports: ['websocket', 'polling'] });
+    socketRef.current = socket;
+
+    socket.on('message:new', async (message) => {
+      if (message.senderId !== user.id && soundOn
+        && !mutedChatsRef.current.includes(message.conversationId)) {
+        playChatChime();
+      }
+      cacheMessage(message.conversationId, message);
+      if (lockedRef.current) return;
+      let next = message;
+      const conversation = conversationsRef.current.find((item) => item.id === message.conversationId);
+      if (message.encrypted && conversation) {
+        next = await decryptMessage(conversation, message, user.id);
+      }
+      if (message.conversationId === activeIdRef.current) {
+        setMessages((current) => mergeMessage(current, next));
+        if (message.senderId !== user.id && !lockedRef.current) {
+          socket.emit('conversation:read', { conversationId: message.conversationId });
+        }
+      }
+      loadConversations();
+    });
+    socket.on('message:status', ({ conversationId, deliveredAt, readAt }) => {
+      if (conversationId !== activeIdRef.current) return;
+      setMessages((current) =>
+        current.map((message) =>
+          message.senderId === user.id
+            ? {
+                ...message,
+                deliveredAt: deliveredAt || message.deliveredAt,
+                readAt: readAt || message.readAt,
+              }
+            : message
+        )
+      );
+    });
+    socket.on('message:deleted', ({ conversationId, messageId }) => {
+      removeCachedMessage(conversationId, messageId);
+      if (conversationId === activeIdRef.current) {
+        setMessages((current) => current.filter((item) => item.id !== messageId));
+      }
+      if (actionMessageRef.current?.id === messageId) setActionMessage(null);
+      loadConversations();
+    });
+    socket.on('conversation:deleted', ({ conversationId }) => {
+      removeCachedConversation(conversationId);
+      setConversations((current) => current.filter((item) => item.id !== conversationId));
+      if (conversationId === activeIdRef.current) {
+        setActiveId('');
+        activeIdRef.current = '';
+        setMessages([]);
+      }
+    });
+    socket.on('message:reaction', (payload) => {
+      setMessages((current) => current.map((item) => item.id === payload.messageId ? { ...item, reactions: payload.reactions } : item));
+      if (actionMessageRef.current?.id === payload.messageId) {
+        setActionMessage((current) => current ? { ...current, reactions: payload.reactions } : current);
+      } else {
+        playReactionPop();
+      }
+    });
+    socket.on('conversation:changed', () => loadConversations());
+    socket.on('conversation:theme', ({ conversationId, theme }) => {
+      setConversations((current) => current.map((item) => (item.id === conversationId ? { ...item, theme } : item)));
+      if (conversationId !== activeIdRef.current) return;
+      setChatBg(theme);
+      try {
+        const raw = JSON.stringify(theme);
+        storage.setItem(`skychat.chatbg.${conversationId}`, raw);
+        if (embedded) void parentStorage.setItem(`skychat.chatbg.${conversationId}`, raw);
+      } catch {
+        /* keep the live copy */
+      }
+    });
+    socket.on('story:new', () => loadStories());
+    socket.on('typing', (payload) => {
+      if (payload.conversationId !== activeIdRef.current) return;
+      setTyping(payload.typing ? `${payload.user?.name || 'Someone'} is typing…` : '');
+    });
+    socket.on('call:offer', (payload) => {
+      if (callRef.current) {
+        socket.emit('call:end', { conversationId: payload.conversationId });
+        return;
+      }
+      const peer = {
+        ...payload.from,
+        name: contactNicknamesRef.current[payload.conversationId] || payload.from?.name,
+      };
+      setCallMinimized(false);
+      setCallState({
+        status: 'incoming',
+        incoming: true,
+        video: Boolean(payload.video),
+        peer,
+        conversationId: payload.conversationId,
+        sdp: payload.sdp,
+        startedAt: Date.now(),
+        connectedAt: null,
+      });
+      startRingtone('incoming');
+      navigator.vibrate?.([140, 70, 140]);
+      if (!embedded && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+          const alert = new Notification(`${peer.name || 'Someone'} is calling`, {
+            body: `Incoming ${payload.video ? 'video' : 'voice'} call`,
+            tag: 'skychat-incoming-call',
+            requireInteraction: true,
+          });
+          alert.onclick = () => {
+            window.focus();
+            window.parent.postMessage({ type: 'skychat:open-call' }, '*');
+            alert.close();
+          };
+        } catch {
+          // Some mobile browsers only allow notifications from a service worker.
+        }
+      }
+    });
+    socket.on('call:answer', async (payload) => {
+      if (!pcRef.current) return;
+      try {
+        await pcRef.current.setRemoteDescription(payload.sdp);
+        const queued = pendingIce.current.splice(0);
+        for (const candidate of queued) await pcRef.current.addIceCandidate(candidate);
+        markCallActive();
+      } catch (err) {
+        showToast(`Call answer failed: ${err.message}`);
+      }
+    });
+    socket.on('call:ice', async (payload) => {
+      if (!payload?.candidate) return;
+      if (!pcRef.current || !pcRef.current.remoteDescription) {
+        pendingIce.current.push(payload.candidate);
+        return;
+      }
+      try {
+        await pcRef.current.addIceCandidate(payload.candidate);
+      } catch {
+        // A stale candidate can arrive after the call ends.
+      }
+    });
+    socket.on('call:end', () => cleanupCall(false));
+
+    return () => {
+      stopRingtone();
+      socket.disconnect();
+      socketRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, soundOn, loadConversations, loadStories]);
+
+  useEffect(() => {
+    if (!newChat) return;
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await api(`/api/users?q=${encodeURIComponent(search)}`);
+        if (!cancelled) setPeople(result.users);
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [search, newChat]);
+
+  useEffect(() => {
+    messagesRef.current?.scrollTo({ top: messagesRef.current.scrollHeight, behavior: 'smooth' });
+  }, [messages]);
+
+  useEffect(() => {
+    if (localVideoRef.current) localVideoRef.current.srcObject = call?.localStream || null;
+  }, [call?.localStream]);
+
+  const openConversation = async (conversationId, hint = null) => {
+    setActiveId(conversationId);
+    activeIdRef.current = conversationId;
+    setMobileList(false);
+    setMessages([]);
+    setTyping('');
+    setReplyTo(null);
+    setActionMessage(null);
+    setForwarding(null);
+    setLoadingMessages(true);
+    socketRef.current?.emit('conversation:join', conversationId);
+    try {
+      const result = await api(`/api/conversations/${conversationId}/messages`);
+      cacheMessages(conversationId, result.messages);
+      const conversation = hint || conversationsRef.current.find((item) => item.id === conversationId);
+      const decrypted = conversation
+        ? await Promise.all(result.messages.map((message) => decryptMessage(conversation, message, user.id)))
+        : result.messages;
+      setMessages(decrypted);
+      socketRef.current?.emit('conversation:read', { conversationId });
+    } catch (err) {
+      const cached = readCache(`${MESSAGE_CACHE_PREFIX}${conversationId}`);
+      const conversation = hint || conversationsRef.current.find((item) => item.id === conversationId);
+      if (Array.isArray(cached) && cached.length && conversation) {
+        const decrypted = (await Promise.all(
+          cached.map((message) => decryptMessage(conversation, message, user.id).catch(() => null))
+        )).filter(Boolean);
+        setMessages(decrypted);
+        setError('You are offline. Showing saved messages from this conversation.');
+      } else {
+        setError(err.message);
+      }
+    } finally {
+      setLoadingMessages(false);
+    }
+  };
+
+  const sendMessage = async (override = null) => {
+    if (!active || sending) return false;
+    const payload = override || { body: draft.trim(), kind: 'text', meta: null };
+    const body = String(payload.body || '').trim();
+    const hasMeta = payload.meta && Object.keys(payload.meta).length > 0;
+    const files = override ? [] : attachments;
+    if (!body && !files.length && !hasMeta) return false;
+    setSending(true);
+    setError('');
+    const failed = [];
+    let sentCount = 0;
+    let bodySent = false;
+    let firstSent = false;
+    try {
+      for (const file of files) {
+        const form = new FormData();
+        if (body && !bodySent) form.append('body', body);
+        form.append('file', file);
+        if (payload.kind && payload.kind !== 'text') form.append('kind', payload.kind);
+        if (!firstSent && Object.keys(payload.meta || {}).length) form.append('meta', JSON.stringify(payload.meta));
+        if (!firstSent && replyTo?.id) form.append('replyToId', replyTo.id);
+        try {
+          const result = await api(`/api/conversations/${active.id}/messages`, { form });
+          cacheMessage(active.id, result.message);
+          const incoming = result.message.encrypted
+            ? await decryptMessage(active, result.message, user.id)
+            : result.message;
+          setMessages((current) => mergeMessage(current, incoming));
+          sentCount += 1;
+          firstSent = true;
+          if (body) bodySent = true;
+        } catch (err) {
+          failed.push(file);
+        }
+      }
+      if (!files.length) {
+        const outgoing = {
+          body,
+          kind: payload.kind || 'text',
+          meta: payload.meta || {},
+        };
+        const form = new FormData();
+        if (outgoing.body) form.append('body', outgoing.body);
+        if (outgoing.kind !== 'text') form.append('kind', outgoing.kind);
+        if (Object.keys(outgoing.meta || {}).length) form.append('meta', JSON.stringify(outgoing.meta));
+        if (replyTo?.id) form.append('replyToId', replyTo.id);
+        const result = await api(`/api/conversations/${active.id}/messages`, { form });
+        cacheMessage(active.id, result.message);
+        const incoming = result.message.encrypted
+          ? await decryptMessage(active, result.message, user.id)
+          : result.message;
+        setMessages((current) => mergeMessage(current, incoming));
+        sentCount = 1;
+      }
+      if (failed.length) {
+        setAttachments(failed);
+        setError(`${failed.length} attachment${failed.length === 1 ? '' : 's'} could not be sent. Tap send to retry.`);
+      } else {
+        setDraft('');
+        setAttachments([]);
+        setReplyTo(null);
+      }
+      if (fileRef.current) fileRef.current.value = '';
+      if (mediaRef.current) mediaRef.current.value = '';
+      if (sentCount) {
+        socketRef.current?.emit('typing', { conversationId: active.id, typing: false });
+        loadConversations();
+      }
+      return failed.length === 0;
+    } catch (err) {
+      setError(err.message);
+      return false;
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const reactToMessage = async (message, emoji) => {
+    setActionMessage(null);
+    try {
+      const result = await api(`/api/messages/${message.id}/reactions`, { body: { emoji } });
+      setMessages((current) => current.map((item) => item.id === message.id ? { ...item, reactions: result.reactions } : item));
+      playReactionPop();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const toggleSaved = (message) => {
+    setSavedIds((current) => {
+      const next = current.includes(message.id)
+        ? current.filter((id) => id !== message.id)
+        : [...current, message.id];
+      storage.setItem(`skychat.saved.${activeId}`, JSON.stringify(next));
+      return next;
+    });
+    setActionMessage(null);
+  };
+
+  const toggleMuted = (conversationId) => {
+    setMutedChats((current) => {
+      const next = current.includes(conversationId)
+        ? current.filter((id) => id !== conversationId)
+        : [...current, conversationId];
+      storage.setItem('skychat.muted', JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const copyMessage = async (message) => {
+    const text = message.kind === 'devotion'
+      ? `${message.meta?.devotion?.title || 'Devotion'}\n${message.meta?.devotion?.ref || ''}\n“${message.meta?.devotion?.text || ''}”\n\n${message.meta?.devotion?.body || ''}`
+      : message.kind === 'contact'
+        ? `${message.meta?.contact?.name || 'Study buddy'} — ${message.meta?.contact?.email || ''}`
+        : message.body || message.file?.name || '';
+    await copyText(text);
+    setActionMessage(null);
+    showToast('Copied.');
+  };
+
+  const sendContact = async ({ close = true } = {}) => {
+    const ok = await sendMessage({
+      body: `Shared my study buddy card — ${user.name}`,
+      kind: 'contact',
+      meta: { contact: { id: user.id, name: user.name, email: user.email, code: user.buddyCode || '' } },
+    });
+    if (ok && close) setContactOpen(false);
+  };
+
+  const shareDevotion = async (payload) => {
+    const ok = await sendMessage(payload);
+    if (ok) setDevotionOpen(false);
+  };
+
+  const forwardMessage = async (conversationIds) => {
+    if (!forwarding) return;
+    try {
+      await api(`/api/messages/${forwarding.id}/forward`, { body: { conversationIds } });
+      showToast('Forwarded.');
+      setForwarding(null);
+      setActionMessage(null);
+      loadConversations();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const addStudyBuddy = async (person) => {
+    try {
+      const result = await api('/api/conversations', { body: { peerId: person.id } });
+      setNewChat(false);
+      setSearch('');
+      setBuddyCodeInput('');
+      await loadConversations();
+      await openConversation(result.conversation.id, result.conversation);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const addByBuddyCode = async () => {
+    const code = buddyCodeInput.trim();
+    if (!code || buddyCodeBusy) return;
+    setBuddyCodeBusy(true);
+    try {
+      const result = await api('/api/conversations', { body: { code } });
+      setNewChat(false);
+      setBuddyCodeInput('');
+      await loadConversations();
+      await openConversation(result.conversation.id, result.conversation);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setBuddyCodeBusy(false);
+    }
+  };
+
+  const copyMyBuddyCode = async () => {
+    if (!user.buddyCode) return;
+    await copyText(user.buddyCode);
+    showToast('Your study buddy code was copied.');
+  };
+
+  const onDraft = (value) => {
+    setDraft(value);
+    if (!active) return;
+    socketRef.current?.emit('typing', { conversationId: active.id, typing: Boolean(value) });
+    window.clearTimeout(typingTimer.current);
+    typingTimer.current = window.setTimeout(() => {
+      socketRef.current?.emit('typing', { conversationId: active.id, typing: false });
+    }, 1400);
+  };
+
+  const markCallActive = () => {
+    stopRingtone();
+    if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+    callTimeoutRef.current = 0;
+    setCall((current) => (current ? {
+      ...current,
+      status: 'active',
+      connectedAt: current.connectedAt || Date.now(),
+    } : current));
+    callRef.current = callRef.current ? {
+      ...callRef.current,
+      status: 'active',
+      connectedAt: callRef.current.connectedAt || Date.now(),
+    } : callRef.current;
+  };
+
+  const cleanupCall = (notify = true, reason = 'hangup') => {
+    stopRingtone();
+    setCallMinimized(false);
+    const current = callRef.current;
+    if (notify && current && socketRef.current) {
+      socketRef.current.emit('call:end', {
+        conversationId: current.conversationId,
+        reason,
+        video: Boolean(current.video),
+        duration: current.connectedAt ? Math.max(1, Math.round((Date.now() - current.connectedAt) / 1000)) : 0,
+      });
+    }
+    if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+    callTimeoutRef.current = 0;
+    localStreamRef.current?.getTracks().forEach((track) => track.stop());
+    pcRef.current?.close();
+    localStreamRef.current = null;
+    audioSenderRef.current = null;
+    remoteStreamRef.current = null;
+    pcRef.current = null;
+    pendingIce.current = [];
+    setMuted(false);
+    setCameraOff(false);
+    setCallMinimized(false);
+    setCallState(null);
+  };
+
+  const makePeer = (conversationId) => {
+    const pc = new RTCPeerConnection(rtcConfiguration());
+    pc.onicecandidate = (event) => {
+      if (event.candidate && socketRef.current) {
+        socketRef.current.emit('call:ice', {
+          conversationId,
+          candidate: event.candidate.toJSON ? event.candidate.toJSON() : event.candidate,
+        });
+      }
+    };
+    pc.ontrack = (event) => {
+      const stream = remoteStreamRef.current || new MediaStream();
+      const tracks = event.streams[0]?.getTracks() || (event.track ? [event.track] : []);
+      for (const track of tracks) {
+        if (!stream.getTracks().some((existing) => existing.id === track.id)) stream.addTrack(track);
+      }
+      if (!stream.getTracks().length) return;
+      remoteStreamRef.current = stream;
+      setCall((current) => (current ? { ...current, remoteStream: stream } : current));
+      callRef.current = callRef.current ? { ...callRef.current, remoteStream: stream } : callRef.current;
+    };
+    pc.onconnectionstatechange = () => {
+      if (pcRef.current !== pc) return;
+      if (pc.connectionState === 'connected') {
+        markCallActive();
+      } else if (pc.connectionState === 'disconnected') {
+        setCall((current) => (current ? { ...current, status: 'reconnecting' } : current));
+        callRef.current = callRef.current ? { ...callRef.current, status: 'reconnecting' } : callRef.current;
+      } else if (pc.connectionState === 'failed') {
+        showToast('The call could not connect. Try again, or switch one device to mobile data.');
+        cleanupCall(true, 'failed');
+      }
+    };
+    pcRef.current = pc;
+    return pc;
+  };
+
+  const mediaHelp = (error) => {
+    const name = String(error?.name || '');
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      return /Electron/i.test(navigator.userAgent)
+        ? 'Camera permission is blocked. In Windows, open Settings → Privacy & security → Camera and allow desktop apps, then retry the call.'
+        : 'Camera permission is blocked. Allow camera access for SkyChat in your browser or system settings, then retry the call.';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'No camera was found. Connect a camera (or use the phone for video) and retry the call.';
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return 'The camera is busy or blocked by another app. Close other camera apps, then retry the call.';
+    }
+    return 'Camera unavailable. Check your camera privacy settings, then retry the call.';
+  };
+
+  const getMedia = async (video) => {
+    const savedCameraId = storage.getItem('skychat.cameraId') || '';
+    const virtualCamera = (label) => /virtual|obs|manycam|snap camera|droidcam|iriun/i.test(label || '');
+    const open = async (constraints) => {
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      const initialTrack = stream.getVideoTracks()[0];
+      // Windows often makes a virtual camera the default. Prefer a real camera when no camera was chosen.
+      if (initialTrack && !savedCameraId && virtualCamera(initialTrack.label)) {
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const currentId = initialTrack.getSettings?.().deviceId;
+          const candidates = devices.filter((device) => (
+            device.kind === 'videoinput'
+            && device.deviceId !== currentId
+            && !virtualCamera(device.label)
+          ));
+          for (const device of candidates) {
+            try {
+              const replacement = await navigator.mediaDevices.getUserMedia({
+                video: { deviceId: { exact: device.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
+              });
+              stream.getAudioTracks().forEach((track) => replacement.addTrack(track));
+              initialTrack.stop();
+              localStreamRef.current = replacement;
+              return {
+                stream: replacement,
+                localVideo: true,
+                videoError: '',
+                cameraId: replacement.getVideoTracks()[0]?.getSettings?.().deviceId || device.deviceId,
+              };
+            } catch {
+              // Try the next physical camera.
+            }
+          }
+        } catch {
+          // Keep the default stream if devices cannot be listed.
+        }
+      }
+      localStreamRef.current = stream;
+      const cameraId = initialTrack?.getSettings?.().deviceId || '';
+      return { stream, localVideo: stream.getVideoTracks().length > 0, videoError: '', cameraId };
+    };
+    if (!video) return open({ audio: true, video: false });
+    const hd = (deviceId) => (deviceId
+      ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      : { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' });
+    try {
+      return await open({ audio: true, video: hd(savedCameraId) });
+    } catch {
+      // Some desktop cameras reject the HD/facing constraint; try the simplest camera request before giving up.
+      try {
+        return await open({ audio: true, video: true });
+      } catch (combinedError) {
+        // A missing or blocked microphone must not stop the camera from being sent.
+        let firstVideoError = null;
+        const tryVideoOnly = async (constraints) => {
+          const videoOnly = await navigator.mediaDevices.getUserMedia({ video: constraints });
+          let audioError = '';
+          try {
+            const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true });
+            audioOnly.getAudioTracks().forEach((track) => videoOnly.addTrack(track));
+          } catch {
+            audioError = 'Microphone unavailable; the other person can see you but cannot hear you.';
+          }
+          localStreamRef.current = videoOnly;
+          return {
+            stream: videoOnly,
+            localVideo: true,
+            videoError: audioError,
+            cameraId: videoOnly.getVideoTracks()[0]?.getSettings?.().deviceId || '',
+          };
+        };
+        try {
+          return await tryVideoOnly(hd(savedCameraId));
+        } catch (error) {
+          firstVideoError = error;
+        }
+        // If the saved/default camera is a virtual or unavailable device, try the physical cameras next.
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const inputs = devices.filter((device) => device.kind === 'videoinput' && device.deviceId !== savedCameraId);
+          const physical = inputs.filter((device) => !/virtual|obs|manycam|snap camera|droidcam|iriun/i.test(device.label));
+          for (const device of [...physical, ...inputs.filter((item) => !physical.includes(item))]) {
+            try {
+              return await tryVideoOnly({ deviceId: { exact: device.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } });
+            } catch (error) {
+              firstVideoError = firstVideoError || error;
+            }
+          }
+        } catch {
+          // Enumerating devices can fail before permission; fall through to the audio-only path.
+        }
+        const help = mediaHelp(firstVideoError || combinedError);
+        showToast(`${help} The call is starting with audio only.`, 7000);
+        const audioOnly = await open({ audio: true, video: false });
+        return { ...audioOnly, videoError: `${help} The other person cannot see your video.` };
+      }
+    }
+  };
+
+  const startCall = async (video) => {
+    setCallMinimized(false);
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      void Notification.requestPermission();
+    }
+    if (!activePeer || !active) {
+      showToast('Open a conversation first.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast('This browser does not support calls.');
+      return;
+    }
+    try {
+      const { stream, localVideo, videoError, cameraId } = await getMedia(video);
+      const pc = makePeer(active.id);
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      audioSenderRef.current = pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null;
+      if (video && !localVideo) pc.addTransceiver('video', { direction: 'recvonly' });
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      setCallState({
+        status: 'outgoing',
+        incoming: false,
+        video: Boolean(video),
+        localVideo,
+        videoError,
+        cameraId,
+        peer: activePeerDisplay,
+        conversationId: active.id,
+        localStream: stream,
+        sdp: pc.localDescription || offer,
+        startedAt: Date.now(),
+        connectedAt: null,
+      });
+      startRingtone('outgoing');
+      socketRef.current?.emit('call:offer', {
+        conversationId: active.id,
+        sdp: pc.localDescription || offer,
+        video: Boolean(video),
+      });
+      if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+      callTimeoutRef.current = window.setTimeout(() => {
+        if (callRef.current?.status !== 'active') {
+          showToast('No answer. The call was cancelled.');
+          cleanupCall(true, 'timeout');
+        }
+      }, 45000);
+    } catch (err) {
+      cleanupCall(false);
+      showToast(`Could not start the call: ${err.message}`);
+    }
+  };
+
+  const waitForCallSurface = async () => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (document.body?.clientWidth > 0 && document.documentElement?.clientWidth > 0) {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  };
+
+  const acceptCall = async (withVideo) => {
+    setCallMinimized(false);
+    setLocked(false);
+    await waitForCallSurface();
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      void Notification.requestPermission();
+    }
+    const incoming = callRef.current;
+    if (!incoming) return;
+    stopRingtone();
+    try {
+      const { stream, localVideo, videoError, cameraId } = await getMedia(withVideo);
+      const pc = makePeer(incoming.conversationId);
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      audioSenderRef.current = pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null;
+      await pc.setRemoteDescription(incoming.sdp);
+      const queued = pendingIce.current.splice(0);
+      for (const candidate of queued) await pc.addIceCandidate(candidate);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      socketRef.current?.emit('call:answer', {
+        conversationId: incoming.conversationId,
+        sdp: pc.localDescription || answer,
+      });
+      if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+      callTimeoutRef.current = 0;
+      setCallState({
+        ...incoming,
+        incoming: false,
+        status: 'active',
+        video: Boolean(withVideo),
+        localVideo,
+        videoError,
+        cameraId,
+        localStream: stream,
+        remoteStream: callRef.current?.remoteStream || incoming.remoteStream || null,
+        connectedAt: Date.now(),
+      });
+    } catch (err) {
+      cleanupCall();
+      showToast(`Could not answer: ${err.message}`);
+    }
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    const track = localStreamRef.current?.getAudioTracks()[0] || null;
+    if (track) track.enabled = !next;
+    const sender = audioSenderRef.current;
+    if (sender) {
+      if (next) void sender.replaceTrack(null).catch(() => {});
+      else if (track) void sender.replaceTrack(track).catch(() => {});
+    }
+    setMuted(next);
+    showToast(next ? 'Microphone muted.' : 'Microphone on.', 1600);
+  };
+
+  const toggleCamera = () => {
+    const next = !cameraOff;
+    localStreamRef.current?.getVideoTracks().forEach((track) => {
+      track.enabled = !next;
+    });
+    setCameraOff(next);
+  };
+
+  useEffect(() => {
+    let live = true;
+    if (!call?.video) {
+      setCameras([]);
+      return undefined;
+    }
+    navigator.mediaDevices?.enumerateDevices()
+      .then((devices) => {
+        if (live) setCameras(devices.filter((device) => device.kind === 'videoinput'));
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [call?.video, call?.status, call?.cameraId]);
+
+  const switchCamera = async (deviceId) => {
+    if (!deviceId || !pcRef.current) return;
+    try {
+      const videoOnly = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+      const track = videoOnly.getVideoTracks()[0];
+      const sender = pcRef.current.getSenders().find((item) => item.track?.kind === 'video');
+      if (!sender) {
+        videoOnly.getTracks().forEach((item) => item.stop());
+        throw new Error('The video sender is not ready yet.');
+      }
+      await sender.replaceTrack(track);
+      const previous = localStreamRef.current;
+      previous?.getVideoTracks().forEach((item) => item.stop());
+      const next = new MediaStream([track, ...(previous?.getAudioTracks() || [])]);
+      localStreamRef.current = next;
+      const current = callRef.current;
+      if (current) {
+        setCallState({ ...current, localStream: next, localVideo: true, videoError: '', cameraId: deviceId });
+      }
+      setCameraOff(false);
+      storage.setItem('skychat.cameraId', deviceId);
+      showToast('Camera switched.', 1800);
+    } catch (error) {
+      showToast(mediaHelp(error));
+    }
+  };
+
+  useEffect(() => {
+    if (window.parent === window) return undefined;
+    const summary = call ? {
+      status: call.status,
+      incoming: Boolean(call.incoming),
+      video: Boolean(call.video),
+      localVideo: Boolean(call.localVideo),
+      connectedAt: call.connectedAt || null,
+      conversationId: call.conversationId || '',
+      videoError: call.videoError || '',
+      peer: call.peer ? {
+        name: call.peer.name || 'Someone',
+        avatarUrl: call.peer.avatarUrl || '',
+        accent: call.peer.accent || 'sky',
+      } : null,
+      muted,
+      cameraOff,
+      minimized: callMinimized,
+    } : null;
+    window.parent.postMessage({ type: 'skychat:call-state', call: summary }, '*');
+    return undefined;
+  }, [
+    call?.status,
+    call?.incoming,
+    call?.video,
+    call?.localVideo,
+    call?.connectedAt,
+    call?.conversationId,
+    call?.videoError,
+    call?.peer?.name,
+    call?.peer?.avatarUrl,
+    call?.peer?.accent,
+    muted,
+    cameraOff,
+    callMinimized,
+  ]);
+
+  useEffect(() => {
+    if (window.parent === window) return undefined;
+    const onParentMessage = (event) => {
+      if (event.source !== window.parent) return;
+      const data = event.data;
+      if (!data || typeof data.type !== 'string') return;
+      if (data.type === 'skychat:active') {
+        setEmbeddedActive(Boolean(data.active));
+        return;
+      }
+      if (data.type === 'skychat:call-answer') {
+        void acceptCall(Boolean(data.video));
+        return;
+      }
+      if (data.type === 'skychat:call-decline') {
+        cleanupCall(true, 'declined');
+        return;
+      }
+      if (data.type === 'skychat:call-end') {
+        cleanupCall(true, 'hangup');
+        return;
+      }
+      if (data.type === 'skychat:call-mute') {
+        toggleMute();
+        return;
+      }
+      if (data.type === 'skychat:call-camera') {
+        toggleCamera();
+        return;
+      }
+      if (data.type === 'skychat:call-minimize') {
+        setCallMinimized(true);
+        return;
+      }
+      if (data.type === 'skychat:call-expand') {
+        setCallMinimized(false);
+      }
+    };
+    window.addEventListener('message', onParentMessage);
+    return () => window.removeEventListener('message', onParentMessage);
+  }, [call?.status, muted, cameraOff]);
+
+  const unsendMessage = async (message) => {
+    if (!message || message.senderId !== user.id) return;
+    if (!window.confirm('Unsend this message for both of you?')) return;
+    try {
+      await api(`/api/messages/${message.id}`, { method: 'DELETE' });
+      removeCachedMessage(activeId, message.id);
+      setMessages((current) => current.filter((item) => item.id !== message.id));
+      setActionMessage(null);
+      loadConversations();
+      showToast('Message unsent.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const deleteChat = async () => {
+    const target = deleteTarget || active;
+    if (!target) return;
+    try {
+      await api(`/api/conversations/${target.id}`, { method: 'DELETE' });
+      removeCachedConversation(target.id);
+      setConversations((current) => current.filter((item) => item.id !== target.id));
+      if (activeId === target.id) {
+        setActiveId('');
+        activeIdRef.current = '';
+        setMessages([]);
+      }
+      setDeleteChatOpen(false);
+      setDeleteTarget(null);
+      showToast('Chat deleted.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const saveBackground = async (value) => {
+    if (!active) return false;
+    let shared = false;
+    try {
+      await api(`/api/conversations/${active.id}/theme`, { method: 'PUT', body: { theme: value } });
+      shared = true;
+    } catch (err) {
+      showToast(`Saved on this device only: ${err.message}`, 5200);
+    }
+    try {
+      const key = `skychat.chatbg.${active.id}`;
+      const raw = JSON.stringify(value);
+      storage.setItem(key, raw);
+      if (embedded) await parentStorage.setItem(key, raw);
+      setChatBg(value);
+      if (shared) showToast('Chat theme shared with both of you.');
+      return true;
+    } catch {
+      showToast('That photo is too large for this device. Try a smaller image.');
+      return false;
+    }
+  };
+
+  const backgroundStyle = useMemo(() => {
+    if (!chatBg) return undefined;
+    if (chatBg.photo) {
+      const alpha = Math.max(0, Math.min(0.95, (chatBg.transparency ?? 18) / 100));
+      return {
+        backgroundImage: `linear-gradient(rgba(244,252,255,${alpha}), rgba(244,252,255,${alpha})), url(${chatBg.photo})`,
+        backgroundSize: `${chatBg.size ?? 100}% auto`,
+        backgroundPosition: 'center',
+        backgroundRepeat: 'no-repeat',
+      };
+    }
+    const preset = BACKGROUND_PRESETS.find((item) => item.id === chatBg.preset);
+    if (!preset) return undefined;
+    const style = { background: preset.css };
+    if (preset.animated) {
+      style.backgroundSize = '180% 180%';
+      style.animation = 'bgDrift 18s ease-in-out infinite alternate';
+    }
+    return style;
+  }, [chatBg]);
+
+  const handleBackgroundPointer = (event) => {
+    if (!chatBg || chatBg.photo) return;
+    const preset = BACKGROUND_PRESETS.find((item) => item.id === chatBg.preset);
+    if (!preset?.interactive) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.style.setProperty('--bg-x', `${((event.clientX - rect.left) / rect.width) * 100}%`);
+    event.currentTarget.style.setProperty('--bg-y', `${((event.clientY - rect.top) / rect.height) * 100}%`);
+  };
+
+  const latestBody = (conversation) => {
+    const message = conversation.lastMessage;
+    if (!message) return 'Say hello';
+    if (message.kind === 'call') {
+      const callLog = message.meta?.call;
+      if (callLog?.status === 'completed') return `${callLog.type === 'video' ? 'Video' : 'Voice'} call · ${formatCallDuration(callLog.duration)}`;
+      return callLog?.status === 'declined' ? 'Call declined' : 'Missed call';
+    }
+    if (message.body) return message.body;
+    return message.file ? `Attachment: ${message.file.name}` : 'New message';
+  };
+
+  const startLongPress = (event, message) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const control = event.target.closest?.('button, a, input, textarea, video, audio');
+    if (control && !control.classList.contains('attachment-image')) return;
+    longPressRef.current.fired = false;
+    longPressRef.current.x = event.clientX;
+    longPressRef.current.y = event.clientY;
+    window.clearTimeout(longPressRef.current.timer);
+    longPressRef.current.timer = window.setTimeout(() => {
+      longPressRef.current.fired = true;
+      navigator.vibrate?.(15);
+      setActionMessage(message);
+    }, 450);
+  };
+
+  const moveLongPress = (event) => {
+    if (!longPressRef.current.timer) return;
+    if (Math.abs(event.clientX - longPressRef.current.x) > 10
+      || Math.abs(event.clientY - longPressRef.current.y) > 10) {
+      window.clearTimeout(longPressRef.current.timer);
+      longPressRef.current.timer = 0;
+    }
+  };
+
+  const endLongPress = () => {
+    window.clearTimeout(longPressRef.current.timer);
+    longPressRef.current.timer = 0;
+  };
+
+  const list = useMemo(() => conversations, [conversations]);
+  const searchQuery = messageSearch.trim().toLowerCase();
+  const visibleMessages = searchQuery
+    ? messages.filter((message) => [
+        message.body,
+        message.file?.name,
+        message.meta?.devotion?.verse,
+        message.meta?.devotion?.text,
+      ].filter(Boolean).join(' ').toLowerCase().includes(searchQuery))
+    : messages;
+  const savedMessages = messages.filter((message) => savedIds.includes(message.id));
+
+  const callOverlay = call && !callMinimized ? (
+    <CallOverlay
+      call={call}
+      muted={muted}
+      cameraOff={cameraOff}
+      onAccept={acceptCall}
+      onDecline={() => cleanupCall(true, 'declined')}
+      onEnd={() => cleanupCall(true, 'hangup')}
+      onMute={toggleMute}
+      onCamera={toggleCamera}
+      onMinimize={() => setCallMinimized(true)}
+      cameras={cameras}
+      onCameraDevice={switchCamera}
+      remoteVideoRef={remoteVideoRef}
+      localVideoRef={localVideoRef}
+    />
+  ) : null;
+
+  if (locked) {
+    return (
+      <>
+        <PinLock user={user} onUnlock={() => setLocked(false)} onSignOut={signOut} />
+        {callOverlay}
+        {toast && <div className="toast-note">{toast}</div>}
+      </>
+    );
+  }
+
+  return (
+    <div className="chat-app">
+      <aside className={`chat-sidebar ${mobileList ? 'mobile-show' : ''}`}>
+        <div className="chat-sidebar-head">
+          <div className="brand small">
+            <span className="brand-mark"><Cloud size={21} /></span>
+            <div>
+              <div className="brand-name">SkyChat</div>
+              <div className="brand-sub">with SkyPrep</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => {
+              setProfileOpen((open) => {
+                if (!open) {
+                  setNickname(user.name || '');
+                  setNicknameError('');
+                }
+                return !open;
+              });
+            }}
+            aria-label="Account menu"
+          >
+            <MoreVertical size={18} />
+          </button>
+        </div>
+
+        {profileOpen && (
+          <div className="profile-pop card">
+            <div className="row gap-10">
+              <Avatar user={user} size={38} />
+              <div className="min-w-0">
+                <strong>{user.name}</strong>
+                <div className="tiny muted ellipsis">{user.email}</div>
+              </div>
+            </div>
+            <div className="profile-nickname">
+              <label className="label" htmlFor="skychat-nickname">Nickname</label>
+              <input
+                id="skychat-nickname"
+                className="input profile-nickname-input"
+                value={nickname}
+                onChange={(event) => {
+                  setNickname(event.target.value);
+                  setNicknameError('');
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void saveNickname();
+                  }
+                }}
+                maxLength={40}
+                placeholder="What should we call you?"
+                autoComplete="nickname"
+              />
+              {nicknameError && <div className="profile-nickname-error">{nicknameError}</div>}
+              <button
+                type="button"
+                className="profile-action profile-save"
+                onClick={() => void saveNickname()}
+                disabled={nicknameBusy || !nickname.trim()}
+              >
+                {nicknameBusy ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}
+                {nicknameBusy ? 'Saving…' : 'Save nickname'}
+              </button>
+            </div>
+            <button
+              type="button"
+              className="profile-action"
+              onClick={() => {
+                const next = !soundOn;
+                setSoundOn(next);
+                storage.setItem('skychat.sound', next ? 'on' : 'off');
+              }}
+            >
+              {soundOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+              Message sound: {soundOn ? 'on' : 'off'}
+            </button>
+            <button
+              type="button"
+              className="profile-action"
+              onClick={() => {
+                setProfileOpen(false);
+                void clearTrustedDevice(user.id);
+                setLocked(true);
+              }}
+            >
+              <LockKeyhole size={15} /> Lock chat now
+            </button>
+            <button
+              type="button"
+              className="profile-action profile-signout"
+              onClick={() => void signOut()}
+              disabled={signingOut}
+            >
+              {signingOut ? <LoaderCircle size={15} className="spin" /> : <LogOut size={15} />}
+              {signingOut ? 'Signing out…' : 'Sign out / switch Google account'}
+            </button>
+          </div>
+        )}
+
+        <StoriesRail
+          stories={stories}
+          user={user}
+          loading={storiesLoading}
+          onAdd={() => setStoryComposer(true)}
+          onOpen={(items, index) => setStoryView({ stories: items, index })}
+        />
+
+        <div className="sidebar-actions">
+          <span className="eyebrow">Your conversations</span>
+          <button type="button" className="new-chat-btn" onClick={() => setNewChat(true)}>
+            <UserPlus size={15} /> Add study buddy
+          </button>
+        </div>
+        <div className="conversation-list">
+          {list.length === 0 && (
+            <div className="empty-side">
+              <MessageSquare size={28} />
+              <strong>No chats yet</strong>
+              <span>Start a private conversation with your person.</span>
+            </div>
+          )}
+          {list.map((conversation) => (
+            <div
+              key={conversation.id}
+              className={`conversation-row ${conversation.id === activeId ? 'active' : ''}`}
+            >
+              <button
+                type="button"
+                className="conversation-open"
+                onClick={() => openConversation(conversation.id)}
+              >
+                <Avatar user={conversation.peer && { ...conversation.peer, name: displayName(conversation) }} size={44} />
+                <span className="conversation-copy">
+                  <span className="conversation-top">
+                    <strong>{displayName(conversation)}</strong>
+                    <small>{conversation.lastMessage ? formatTime(conversation.lastMessage.createdAt) : ''}</small>
+                  </span>
+                  <span className="conversation-last">{latestBody(conversation)}</span>
+                </span>
+              </button>
+              <div className="conversation-more-wrap">
+                <button
+                  type="button"
+                  className="conversation-more"
+                  onClick={() => setRowMenu((current) => current === conversation.id ? '' : conversation.id)}
+                  aria-label={`Options for ${displayName(conversation)}`}
+                  aria-expanded={rowMenu === conversation.id}
+                >
+                  <MoreVertical size={16} />
+                </button>
+                {rowMenu === conversation.id && (
+                  <div className="conversation-menu" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setRowMenu(''); toggleMuted(conversation.id); }}
+                    >
+                      {mutedChats.includes(conversation.id) ? <Bell size={15} /> : <BellOff size={15} />}
+                      {mutedChats.includes(conversation.id) ? 'Unmute' : 'Mute'}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="conversation-menu-danger"
+                      onClick={() => {
+                        setRowMenu('');
+                        setDeleteTarget(conversation);
+                        setDeleteChatOpen(true);
+                      }}
+                    >
+                      <Trash2 size={15} /> Delete chat
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      <section className={`chat-thread ${!mobileList ? 'mobile-show' : ''}`}>
+        {!active ? (
+          <div className="thread-empty">
+            <span className="empty-cloud"><Cloud size={34} /></span>
+            <h2>Choose a conversation.</h2>
+            <p>Texts, photos, files, videos, voice notes, and calls — all in one quiet place.</p>
+          </div>
+        ) : (
+          <>
+            <header className="thread-head">
+              <button type="button" className="icon-btn mobile-only" onClick={() => setMobileList(true)} aria-label="Back to chats">
+                <ArrowLeft size={19} />
+              </button>
+              <Avatar user={activePeerDisplay} size={40} />
+              <div className="thread-title">
+                <strong>{activeDisplayName}</strong>
+                <span>{typing || (activePeer?.email || 'Private conversation')}</span>
+              </div>
+              <div className="thread-actions">
+                {!embedded && <span className="pin-badge" title="This chat is locked with your 4-digit PIN."><LockKeyhole size={11} /> PIN protected</span>}
+                <button type="button" className="icon-btn" onClick={openContactNickname} aria-label="Set contact nickname" title="Set contact nickname">
+                  <Pencil size={16} />
+                </button>
+                <button type="button" className="icon-btn" onClick={() => setSearchOpen((value) => !value)} aria-label="Search this chat" title="Search this chat">
+                  <Search size={17} />
+                </button>
+                <button type="button" className="icon-btn" onClick={() => setSavedOpen(true)} aria-label="Saved messages" title="Saved messages">
+                  <span className="thread-icon-wrap">
+                    <Bookmark size={17} />
+                    {savedIds.length > 0 && <span className="thread-badge">{savedIds.length}</span>}
+                  </span>
+                </button>
+                <button type="button" className="icon-btn" onClick={() => setBgOpen(true)} aria-label="Chat background" title="Chat background">
+                  <Palette size={17} />
+                </button>
+                <button type="button" className="icon-btn danger-soft" onClick={() => { setDeleteTarget(active); setDeleteChatOpen(true); }} aria-label="Delete chat" title="Delete chat">
+                  <Trash2 size={16} />
+                </button>
+                <button type="button" className="icon-btn" onClick={() => startCall(false)} aria-label="Audio call">
+                  <Phone size={17} />
+                </button>
+                <button type="button" className="icon-btn" onClick={() => startCall(true)} aria-label="Video call">
+                  <Video size={18} />
+                </button>
+              </div>
+            </header>
+
+            {searchOpen && (
+              <div className="thread-search">
+                <Search size={15} />
+                <input
+                  value={messageSearch}
+                  onChange={(event) => setMessageSearch(event.target.value)}
+                  placeholder="Search this conversation…"
+                  aria-label="Search this conversation"
+                  autoFocus
+                />
+                {searchQuery && <small>{visibleMessages.length} found</small>}
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => { setSearchOpen(false); setMessageSearch(''); }}
+                  aria-label="Close search"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+
+            <div
+              className={`messages ${chatBg ? 'has-custom-bg' : ''}`}
+              data-bg-tone={BACKGROUND_PRESETS.find((item) => item.id === chatBg?.preset)?.tone || undefined}
+              ref={messagesRef}
+              style={backgroundStyle}
+              onPointerMove={handleBackgroundPointer}
+            >
+              {loadingMessages ? (
+                <div className="center-pad"><LoaderCircle size={22} className="spin" /></div>
+              ) : messages.length === 0 ? (
+                <div className="thread-empty inline">
+                  <span className="empty-cloud"><ShieldCheck size={25} /></span>
+                  <h3>This is your private space.</h3>
+                  <p>Send the first message, a photo, a reviewer, or a voice note.</p>
+                </div>
+              ) : visibleMessages.length === 0 ? (
+                <div className="thread-empty inline">
+                  <span className="empty-cloud"><Search size={25} /></span>
+                  <h3>No matches</h3>
+                  <p>Try a different word, or clear the search.</p>
+                </div>
+              ) : (
+                visibleMessages.map((message) => {
+                  const mine = message.senderId === user.id;
+                  const delivery = message.readAt ? 'Seen' : message.deliveredAt ? 'Delivered' : 'Sent';
+                  const devotion = message.kind === 'devotion' ? message.meta?.devotion : null;
+                  const contact = message.kind === 'contact' ? message.meta?.contact : null;
+                  const callLog = message.kind === 'call' ? message.meta?.call : null;
+                  return (
+                    <div key={message.id} id={`message-${message.id}`} className={`bubble-row ${mine ? 'mine' : ''}`}>
+                      {!mine && <Avatar user={activePeerDisplay} size={28} />}
+                      <div className={`bubble-wrap ${mine ? 'mine' : ''}`}>
+                        <div
+                          className={`bubble ${mine ? 'mine' : ''} ${callLog ? 'call-bubble' : ''}`}
+                          onPointerDown={(event) => startLongPress(event, message)}
+                          onPointerMove={moveLongPress}
+                          onPointerUp={endLongPress}
+                          onPointerCancel={endLongPress}
+                          onPointerLeave={endLongPress}
+                          onClickCapture={(event) => {
+                            if (!longPressRef.current.fired) return;
+                            longPressRef.current.fired = false;
+                            event.preventDefault();
+                            event.stopPropagation();
+                          }}
+                          onContextMenu={(event) => { event.preventDefault(); setActionMessage(message); }}
+                        >
+                          {message.forwarded && <span className="forwarded-label"><Forward size={11} /> Forwarded</span>}
+                          {message.replyTo && (
+                            <button
+                              type="button"
+                              className="reply-quote"
+                              onClick={() => document.getElementById(`message-${message.replyTo.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                            >
+                              <span>{message.replyTo.senderName}</span>
+                              <small>{message.replyTo.body || message.replyTo.fileName || (message.replyTo.kind === 'devotion' ? 'A devotion' : 'A study buddy card')}</small>
+                            </button>
+                          )}
+                          {devotion && <DevotionCard devotion={devotion} mine={mine} />}
+                          {contact && <ContactCard contact={contact} mine={contact.id === user.id} />}
+                          {callLog && <CallLog call={callLog} mine={mine} onCall={() => startCall(callLog.type === 'video')} />}
+                          {message.file && <Attachment message={message} conversation={active} userId={user.id} onOpenMedia={setMediaViewer} />}
+                          {message.kind === 'text' && message.body && <p className="bubble-text">{message.body}</p>}
+                          <span className="bubble-time">
+                            {formatTime(message.createdAt)}
+                            {mine && (
+                              <span className={`delivery-status ${delivery.toLowerCase()}`} title={delivery} aria-label={delivery}>
+                                {delivery === 'Sent' ? <Check size={12} /> : <CheckCheck size={12} />}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        <div className="bubble-tools">
+                          <button type="button" className="bubble-tool" aria-label="React" onClick={() => setActionMessage(message)}><SmilePlus size={14} /></button>
+                          <button type="button" className="bubble-tool" aria-label="Message actions" onClick={() => setActionMessage(message)}><MoreHorizontal size={15} /></button>
+                        </div>
+                        {message.reactions?.length > 0 && (
+                          <div className="reaction-row">
+                            {message.reactions.map((reaction) => (
+                              <button
+                                type="button"
+                                key={reaction.emoji}
+                                className={`reaction-pill ${reaction.users.some((person) => person.id === user.id) ? 'mine' : ''}`}
+                                title={reaction.users.map((person) => person.name).join(', ')}
+                                onClick={() => void reactToMessage(message, reaction.emoji)}
+                              >
+                                {reaction.emoji} {reaction.count > 1 && <small>{reaction.count}</small>}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              {typing && (
+                <div className="typing-row">
+                  <Avatar user={activePeerDisplay} size={24} />
+                  <div className="typing-bubble" aria-label={typing}>
+                    <i /><i /><i />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {error && <div className="thread-error">{error}</div>}
+            {attachments.length > 0 && (
+              <div className="attachment-tray">
+                {attachments.map((file, index) => {
+                  const preview = attachmentPreviews[index];
+                  const isImage = file.type.startsWith('image/');
+                  const isVideo = file.type.startsWith('video/');
+                  return (
+                    <div className={`attachment-chip ${isImage || isVideo ? 'attachment-chip-media' : ''}`} key={`${file.name}-${file.size}-${file.lastModified}-${index}`}>
+                      {isImage && preview ? (
+                        <img className="attachment-chip-thumb" src={preview.url} alt="" />
+                      ) : isVideo && preview ? (
+                        <video className="attachment-chip-thumb" src={preview.url} muted playsInline preload="metadata" />
+                      ) : (
+                        <FileText size={15} />
+                      )}
+                      <span className="ellipsis">{file.name}</span>
+                      <small>{formatBytes(file.size)}</small>
+                      <button type="button" className="icon-btn" onClick={() => removeAttachment(index)} aria-label={`Remove ${file.name}`}>
+                        <X size={14} />
+                      </button>
+                    </div>
+                  );
+                })}
+                <button type="button" className="attachment-clear-all" onClick={clearAttachments}>Clear all</button>
+              </div>
+            )}
+            {replyTo && (
+              <div className="reply-preview">
+                <div>
+                  <span>Replying to {replyTo.senderId === user.id ? 'yourself' : replyTo.sender?.name || activePeer?.name || 'study buddy'}</span>
+                  <small className="ellipsis">{replyTo.body || replyTo.file?.name || (replyTo.kind === 'devotion' ? 'A devotion' : 'A study buddy card')}</small>
+                </div>
+                <button type="button" className="icon-btn" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><X size={14} /></button>
+              </div>
+            )}
+            <footer className="composer" onClick={(event) => { if (event.target === event.currentTarget) composerRef.current?.focus(); }}>
+              <button type="button" className="icon-btn composer-icon" onClick={() => setDevotionOpen(true)} aria-label="Share a devotion" title="Share a devotion">
+                <Heart size={19} />
+              </button>
+              <button type="button" className="icon-btn composer-icon" onClick={() => setContactOpen(true)} aria-label="Share your contact card" title="Share your study buddy card">
+                <UserPlus size={19} />
+              </button>
+              <button type="button" className="icon-btn composer-icon" onClick={() => beginFilePick(mediaRef)} aria-label="Add photos or videos" title="Photos & videos">
+                <ImageIcon size={19} />
+              </button>
+              <button type="button" className="icon-btn composer-icon" onClick={() => beginFilePick(fileRef)} aria-label="Attach a file" title="Attach a file">
+                <Paperclip size={19} />
+              </button>
+              <input
+                ref={mediaRef}
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                hidden
+                onChange={chooseAttachments}
+                onCancel={finishFilePick}
+              />
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                hidden
+                onChange={chooseAttachments}
+                onCancel={finishFilePick}
+              />
+              <textarea
+                ref={composerRef}
+                className="composer-input"
+                rows={1}
+                value={draft}
+                onChange={(event) => onDraft(event.target.value)}
+                onFocus={(event) => {
+                  window.setTimeout(() => event.target.scrollIntoView({ block: 'nearest' }), 220);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    void sendMessage();
+                  }
+                }}
+                placeholder={replyTo ? "Write your reply…" : "Write something kind…"}
+                aria-label="Message"
+                inputMode="text"
+                enterKeyHint="send"
+                autoComplete="off"
+                autoCorrect="on"
+                spellCheck
+              />
+              <button type="button" className="send-btn" onClick={() => void sendMessage()} disabled={sending || (!draft.trim() && !attachments.length)} aria-label="Send">
+                {sending ? <LoaderCircle size={18} className="spin" /> : <Send size={18} />}
+              </button>
+            </footer>
+          </>
+        )}
+      </section>
+
+      {newChat && (
+        <div className="modal-scrim" onMouseDown={() => setNewChat(false)}>
+          <div className="modal new-chat" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">Private study circle</span>
+                <h2>Add a study buddy</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setNewChat(false)}><X size={18} /></button>
+            </div>
+            <div className="auth-tabs small-tabs three-tabs">
+              <button type="button" className={newChatTab === 'search' ? 'active' : ''} onClick={() => setNewChatTab('search')}><Search size={14} /> Find by name</button>
+              <button type="button" className={newChatTab === 'code' ? 'active' : ''} onClick={() => setNewChatTab('code')}><Copy size={14} /> My code</button>
+              <button type="button" className={newChatTab === 'qr' ? 'active' : ''} onClick={() => setNewChatTab('qr')}><QrCode size={14} /> QR code</button>
+            </div>
+            {newChatTab === 'search' ? (
+              <>
+                <label className="search-box">
+                  <Search size={16} />
+                  <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by name or email…" autoFocus />
+                </label>
+                <div className="people-list">
+                  {searching && <div className="center-pad"><LoaderCircle size={19} className="spin" /></div>}
+                  {!searching && people.length === 0 && <p className="tiny muted center">No other accounts yet. Invite your person to create one.</p>}
+                  {people.map((person) => (
+                    <button type="button" key={person.id} className="person-row" onClick={() => void addStudyBuddy(person)}>
+                      <Avatar user={person} size={42} />
+                      <span>
+                        <strong>{person.name}</strong>
+                        <small>{person.email}</small>
+                      </span>
+                      <span className="buddy-add"><UserPlus size={15} /> Add buddy</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : newChatTab === 'qr' ? (
+              <BuddyQrPanel
+                user={user}
+                onScanned={(contact, message) => {
+                  if (message) showToast(message);
+                  if (contact) void addStudyBuddy(contact);
+                }}
+              />
+            ) : (
+              <div className="buddy-code-panel">
+                <div className="buddy-code-mine">
+                  <span className="eyebrow">Your study buddy code</span>
+                  <strong>{user.buddyCode || '—'}</strong>
+                  <p className="tiny muted">Share this code with your study buddy. They can add you without searching for your email.</p>
+                  <button type="button" className="btn btn-soft btn-sm" onClick={() => void copyMyBuddyCode()} disabled={!user.buddyCode}>
+                    <Copy size={14} /> Copy my code
+                  </button>
+                </div>
+                <div className="buddy-code-add">
+                  <label className="field">
+                    <span className="label">Add a study buddy by code</span>
+                    <div className="row gap-6">
+                      <input
+                        className="input"
+                        value={buddyCodeInput}
+                        onChange={(event) => setBuddyCodeInput(event.target.value.toUpperCase())}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            void addByBuddyCode();
+                          }
+                        }}
+                        placeholder="SKY-ABC123"
+                        autoComplete="off"
+                      />
+                      <button type="button" className="btn btn-primary" onClick={() => void addByBuddyCode()} disabled={!buddyCodeInput.trim() || buddyCodeBusy}>
+                        {buddyCodeBusy ? <LoaderCircle size={15} className="spin" /> : <UserPlus size={15} />} Add
+                      </button>
+                    </div>
+                  </label>
+                  <p className="tiny muted">Ask your study buddy for their code. Codes are private to the two of you.</p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {mediaViewer && <MediaViewer media={mediaViewer} onClose={() => setMediaViewer(null)} />}
+      {nicknameOpen && (
+        <div className="modal-scrim" onMouseDown={() => setNicknameOpen(false)}>
+          <div className="modal nickname-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">Only on this device</span>
+                <h2>Set a nickname</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setNicknameOpen(false)} aria-label="Close">
+                <X size={17} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <p className="muted nickname-help">Give {activePeer?.name || 'your study buddy'} a name that feels personal. They will not see it.</p>
+              <label className="field">
+                <span className="label"><Pencil size={13} /> Nickname</span>
+                <input
+                  className="input"
+                  value={nicknameDraft}
+                  onChange={(event) => setNicknameDraft(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Enter') saveContactNickname(); }}
+                  maxLength={40}
+                  placeholder={activePeer?.name || 'Study buddy'}
+                  autoFocus
+                />
+              </label>
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn btn-ghost" onClick={() => { setNicknameDraft(''); saveContactNickname(); }}>Clear</button>
+              <button type="button" className="btn btn-primary" onClick={saveContactNickname}><Save size={15} /> Save nickname</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {callOverlay}
+      {call && callMinimized && (
+        <div className={`call-mini call-mini-${call.status}`}>
+          <button type="button" className="call-mini-main" onClick={() => setCallMinimized(false)} aria-label="Expand call">
+            <Avatar user={call.peer} size={30} />
+            <span>
+              <strong>{call.peer?.name || 'Someone'}</strong>
+              <small>
+                {call.status === 'active'
+                  ? `On call · ${formatCallDuration((Date.now() - (call.connectedAt || Date.now())) / 1000)}`
+                  : call.status === 'outgoing'
+                    ? 'Calling…'
+                    : call.status === 'reconnecting'
+                      ? 'Reconnecting…'
+                      : 'Incoming call'}
+              </small>
+            </span>
+            <Maximize2 size={15} />
+          </button>
+          <button type="button" className="call-mini-btn" onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>
+            {muted ? <MicOff size={17} /> : <Mic size={17} />}
+          </button>
+          <button type="button" className="call-mini-btn end" onClick={() => cleanupCall(true, 'hangup')} aria-label="End call">
+            <PhoneOff size={18} />
+          </button>
+        </div>
+      )}
+      {actionMessage && (
+        <div className="sheet-scrim" onMouseDown={() => setActionMessage(null)}>
+          <div className="message-sheet" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="sheet-grip" />
+            <div className="sheet-preview">
+              <span>{actionMessage.senderId === user.id ? 'You' : actionMessage.sender?.name || 'Study buddy'}</span>
+              <p>{actionMessage.body || actionMessage.file?.name || (actionMessage.kind === 'devotion' ? 'A shared devotion' : actionMessage.kind === 'call' ? 'A call' : 'A study buddy card')}</p>
+            </div>
+            <div className="quick-reactions">
+              {REACTIONS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  className={actionMessage.reactions?.some((reaction) => reaction.emoji === emoji && reaction.users.some((person) => person.id === user.id)) ? 'active' : ''}
+                  onClick={() => void reactToMessage(actionMessage, emoji)}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+            <div className="sheet-actions">
+              <button type="button" onClick={() => { setReplyTo(actionMessage); setActionMessage(null); composerRef.current?.focus(); }}><Reply size={17} /> Reply</button>
+              <button type="button" onClick={() => toggleSaved(actionMessage)}><Bookmark size={17} /> {savedIds.includes(actionMessage.id) ? 'Saved' : 'Save'}</button>
+              <button type="button" onClick={() => void copyMessage(actionMessage)}><Copy size={17} /> Copy</button>
+              <button type="button" onClick={() => { setForwarding(actionMessage); setActionMessage(null); }}><Forward size={17} /> Forward</button>
+              {actionMessage.senderId === user.id && (
+                <button type="button" className="danger-action" onClick={() => void unsendMessage(actionMessage)}><Trash2 size={17} /> Unsend</button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {devotionOpen && <DevotionModal onClose={() => setDevotionOpen(false)} onSend={shareDevotion} />}
+      {forwarding && <ForwardModal message={forwarding} conversations={conversations} onClose={() => setForwarding(null)} onForward={forwardMessage} />}
+
+      {contactOpen && (
+        <div className="modal-scrim" onMouseDown={() => setContactOpen(false)}>
+          <div className="modal contact-share-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">Study buddy card</span>
+                <h2>Share your contact</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setContactOpen(false)}><X size={18} /></button>
+            </div>
+            <div className="qr-card">
+              <QrImage value={encodeBuddy(user)} />
+              <strong>{user.name}</strong>
+              <span className="tiny muted">{user.email}</span>
+              <div className="buddy-code-chip">
+                <span>Buddy code</span>
+                <code>{user.buddyCode || '—'}</code>
+                <button type="button" className="icon-btn" onClick={() => void copyMyBuddyCode()} aria-label="Copy buddy code">
+                  <Copy size={14} />
+                </button>
+              </div>
+              <p className="tiny muted center">Share your code or let your study buddy scan this QR. You can also send the card into this chat.</p>
+            </div>
+            <button type="button" className="btn btn-primary btn-wide mt-3" onClick={() => void sendContact()} disabled={sending}>
+              {sending ? <LoaderCircle size={15} className="spin" /> : <Send size={15} />} Send my card
+            </button>
+          </div>
+        </div>
+      )}
+
+      {storyComposer && (
+        <StoryComposer
+          user={user}
+          onClose={() => setStoryComposer(false)}
+          onCreated={(story) => setStories((current) => [story, ...current])}
+        />
+      )}
+      {storyView && (
+        <StoryErrorBoundary>
+          <StoryViewer
+            stories={storyView.stories}
+            user={user}
+            startIndex={storyView.index}
+            onClose={() => setStoryView(null)}
+            onDelete={async (story) => {
+              try {
+                await api(`/api/stories/${story.id}`, { method: 'DELETE' });
+                setStories((current) => current.filter((item) => item.id !== story.id));
+                setStoryView(null);
+                showToast('Story deleted.');
+              } catch (err) {
+                showToast(err.message);
+              }
+            }}
+          />
+        </StoryErrorBoundary>
+      )}
+      {bgOpen && active && (
+        <ChatBackground
+          conversation={active}
+          value={chatBg}
+          onSave={saveBackground}
+          onClose={() => setBgOpen(false)}
+        />
+      )}
+      {deleteChatOpen && (deleteTarget || active) && (
+        <div className="modal-scrim" onMouseDown={() => { setDeleteChatOpen(false); setDeleteTarget(null); }}>
+          <div className="modal delete-chat-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">Delete conversation</span>
+                <h2>Delete chat with {displayName(deleteTarget || active)}?</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => { setDeleteChatOpen(false); setDeleteTarget(null); }}><X size={18} /></button>
+            </div>
+            <p className="tiny muted">This removes the conversation and all of its messages for both of you. This cannot be undone.</p>
+            <div className="chat-bg-foot">
+              <button type="button" className="btn btn-ghost" onClick={() => { setDeleteChatOpen(false); setDeleteTarget(null); }}>Keep chat</button>
+              <button type="button" className="btn btn-danger" onClick={() => void deleteChat()}><Trash2 size={15} /> Delete chat</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {savedOpen && active && (
+        <div className="modal-scrim" onMouseDown={() => setSavedOpen(false)}>
+          <div className="modal saved-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">Saved messages</span>
+                <h2>Your bookmarks</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setSavedOpen(false)}><X size={18} /></button>
+            </div>
+            {savedMessages.length === 0 ? (
+              <p className="tiny muted">Tap the bookmark on any message to keep it here.</p>
+            ) : (
+              <div className="saved-list">
+                {savedMessages.map((message) => (
+                  <button
+                    key={message.id}
+                    type="button"
+                    className="saved-item"
+                    onClick={() => {
+                      setSavedOpen(false);
+                      document.getElementById(`message-${message.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                  >
+                    <strong>{message.senderId === user.id ? 'You' : message.sender?.name || 'Study buddy'}</strong>
+                    <span>{message.body || message.file?.name || (message.kind === 'devotion' ? 'A shared devotion' : 'A study buddy card')}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {toast && <div className="toast-note">{toast}</div>}
+    </div>
+  );
+}
+
+class StoryErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error: error.message };
+  }
+
+  render() {
+    if (this.state.error) {
+      return <div className="story-viewer" style={{ padding: 24 }}><h2>Story could not open</h2><p>{this.state.error}</p></div>;
+    }
+    return this.props.children;
+  }
+}
+
+function CallLog({ call, mine, onCall }) {
+  const video = call.type === 'video';
+  const completed = call.status === 'completed';
+  const declined = call.status === 'declined';
+  const label = completed
+    ? `${mine ? 'Outgoing' : 'Incoming'} ${video ? 'video' : 'voice'} call`
+    : declined
+      ? 'Call declined'
+      : mine ? 'No answer' : 'Missed call';
+  const Icon = completed ? (video ? Video : Phone) : call.status === 'missed' ? PhoneMissed : PhoneIncoming;
+  return (
+    <div className={`call-log ${completed ? 'completed' : 'missed'}`}>
+      <span className="call-log-icon"><Icon size={17} /></span>
+      <span className="call-log-copy">
+        <strong>{label}</strong>
+        <small>{completed ? formatCallDuration(call.duration) : 'Tap to call back'}</small>
+      </span>
+      <button type="button" className="call-log-action" onClick={onCall} aria-label="Call back">
+        <Phone size={15} />
+      </button>
+    </div>
+  );
+}
+
+function MediaViewer({ media, onClose }) {
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="media-viewer" role="dialog" aria-modal="true" aria-label={media.name || 'Media viewer'} onMouseDown={onClose}>
+      <div className="media-viewer-head" onMouseDown={(event) => event.stopPropagation()}>
+        <strong className="ellipsis">{media.name || 'Attachment'}</strong>
+        <div className="media-viewer-actions">
+          <a className="icon-btn" href={media.src} download={media.name} aria-label="Download"><Download size={17} /></a>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close viewer"><X size={19} /></button>
+        </div>
+      </div>
+      <div className="media-viewer-stage" onMouseDown={(event) => event.stopPropagation()}>
+        {media.type === 'video' ? (
+          <video src={media.src} controls autoPlay playsInline className="media-viewer-video" />
+        ) : (
+          <img src={media.src} alt={media.name || 'Attachment'} className="media-viewer-image" />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Attachment({ message, conversation, userId, onOpenMedia }) {
+  const { file } = message;
+  const sealed = message.meta?.file?.encrypted ? message.meta.file : null;
+  const [src, setSrc] = useState(sealed ? '' : fileUrl(file));
+  const [problem, setProblem] = useState('');
+  useEffect(() => {
+    if (!sealed) return undefined;
+    let url = '';
+    let live = true;
+    decryptFile(file, conversation, userId, sealed.iv)
+      .then((blob) => {
+        if (!live) return;
+        url = URL.createObjectURL(blob);
+        setSrc(url);
+      })
+      .catch((error) => {
+        if (live) setProblem(error.message);
+      });
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [file.id, sealed, conversation, userId]);
+  if (problem) return <div className="attachment-file"><span className="attachment-file-icon"><FileText size={19} /></span><span><strong>{file.name}</strong><small>{problem}</small></span></div>;
+  if (!src) return <div className="attachment-file"><span className="attachment-file-icon"><LoaderCircle size={18} className="spin" /></span><span><strong>{file.name}</strong><small>Decrypting…</small></span></div>;
+  const mime = sealed?.mime || file.mime;
+  if (mime.startsWith('image/')) {
+    return (
+      <button
+        type="button"
+        className="attachment-image"
+        onClick={() => onOpenMedia?.({ type: 'image', src, name: file.name })}
+        aria-label={`Open ${file.name}`}
+      >
+        <img src={src} alt={file.name} loading="lazy" />
+      </button>
+    );
+  }
+  if (mime.startsWith('video/')) {
+    return (
+      <div className="attachment-video-wrap">
+        <video className="attachment-video" src={src} controls playsInline preload="metadata" />
+        <button
+          type="button"
+          className="media-open"
+          onClick={() => onOpenMedia?.({ type: 'video', src, name: file.name })}
+          aria-label={`Open ${file.name} in viewer`}
+        >
+          <Maximize2 size={15} />
+        </button>
+      </div>
+    );
+  }
+  if (mime.startsWith('audio/')) {
+    return <audio className="attachment-audio" src={src} controls preload="metadata" />;
+  }
+  return (
+    <a className="attachment-file" href={src} target="_blank" rel="noreferrer" download={file.name}>
+      <span className="attachment-file-icon"><FileText size={19} /></span>
+      <span><strong>{file.name}</strong><small>{formatBytes(file.size)}</small></span>
+      <Download size={16} />
+    </a>
+  );
+}
+
+function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, remoteVideoRef, localVideoRef }) {
+  const incoming = call.status === 'incoming';
+  const video = call.video;
+  const localVideo = call.localVideo ?? video;
+  const active = call.status === 'active';
+  const [elapsed, setElapsed] = useState(0);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [videoBlocked, setVideoBlocked] = useState(false);
+  const remoteAudioRef = useRef(null);
+
+  useEffect(() => {
+    if (!active || !call.connectedAt) {
+      setElapsed(0);
+      return undefined;
+    }
+    const tick = () => setElapsed(Math.max(0, Math.round((Date.now() - call.connectedAt) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [active, call.connectedAt]);
+
+  useEffect(() => {
+    const element = remoteAudioRef.current;
+    if (!element) return;
+    if (!call.remoteStream) {
+      element.srcObject = null;
+      setAudioBlocked(false);
+      return;
+    }
+    element.srcObject = call.remoteStream;
+    const result = element.play();
+    if (result?.catch) result.catch(() => setAudioBlocked(true));
+  }, [call.remoteStream]);
+
+  useEffect(() => {
+    const element = remoteVideoRef.current;
+    if (!element) return;
+    if (!video || !call.remoteStream) {
+      setVideoBlocked(false);
+      if (!video) element.srcObject = null;
+      return;
+    }
+    element.srcObject = call.remoteStream;
+    const result = element.play();
+    if (result?.catch) result.catch(() => setVideoBlocked(true));
+  }, [call.remoteStream, video, remoteVideoRef]);
+
+  const retryAudio = () => {
+    const element = remoteAudioRef.current;
+    if (!element) return;
+    void element.play().then(() => setAudioBlocked(false)).catch(() => setAudioBlocked(true));
+  };
+
+  const retryVideo = () => {
+    const element = remoteVideoRef.current;
+    if (!element) return;
+    void element.play().then(() => setVideoBlocked(false)).catch(() => setVideoBlocked(true));
+  };
+
+  const status = incoming
+    ? `Incoming ${video ? 'video' : 'voice'} call`
+    : call.status === 'outgoing'
+      ? 'Calling…'
+      : call.status === 'reconnecting'
+        ? 'Reconnecting…'
+        : `Connected · ${formatCallDuration(elapsed)}`;
+
+  return (
+    <div className="call-scrim">
+      <div className={`call-card ${video ? 'video-call' : ''} call-${call.status}`}>
+        <audio ref={remoteAudioRef} className="call-remote-audio" autoPlay playsInline />
+        {video && (
+          <>
+            <video ref={remoteVideoRef} className="call-remote" autoPlay playsInline muted disablePictureInPicture />
+            {localVideo ? (
+              <video ref={localVideoRef} className={`call-local ${cameraOff ? 'hidden-video' : ''}`} autoPlay playsInline muted />
+            ) : (
+              <div className="call-local call-local-off">
+                <VideoOff size={18} />
+                <span>No camera</span>
+              </div>
+            )}
+          </>
+        )}
+        <div className="call-info">
+          <div className="call-avatar-stage">
+            <span className="call-ring ring-one" />
+            <span className="call-ring ring-two" />
+            <Avatar user={call.peer} size={video ? 62 : 84} />
+          </div>
+          <h2>{call.peer?.name || 'Someone'}</h2>
+          <p className="call-status"><span className="call-status-dot" /> {status}</p>
+          {!video && active && <div className="call-wave"><i /><i /><i /><i /><i /></div>}
+          {active && audioBlocked && (
+            <button type="button" className="call-audio-retry" onClick={retryAudio}>
+              <Volume2 size={15} /> Tap for sound
+            </button>
+          )}
+          {video && active && videoBlocked && (
+            <button type="button" className="call-audio-retry" onClick={retryVideo}>
+              <Video size={15} /> Tap to show video
+            </button>
+          )}
+          {!video && !active && <p className="call-hint">{incoming ? 'Answer to start talking' : 'Keep the app open while we connect'}</p>}
+          {video && active && !localVideo && (
+            <p className="call-hint call-camera-hint">
+              {call.videoError || 'Camera is off on this device — the other person can’t see you.'}
+            </p>
+          )}
+          {video && localVideo && !incoming && cameras?.length > 0 && (
+            <label className="call-camera-picker">
+              <Video size={13} />
+              <select
+                value={call.cameraId || ''}
+                onChange={(event) => onCameraDevice?.(event.target.value)}
+                aria-label="Camera device"
+              >
+                {!call.cameraId && <option value="">Default camera</option>}
+                {call.cameraId && !cameras.some((camera) => camera.deviceId === call.cameraId) && (
+                  <option value={call.cameraId}>Current camera</option>
+                )}
+                {cameras.map((camera, index) => (
+                  <option key={camera.deviceId || index} value={camera.deviceId}>
+                    {camera.label || `Camera ${index + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        <div className="call-actions">
+          {incoming ? (
+            <>
+              {video ? (
+                <>
+                  <div className="call-answer-option">
+                    <button type="button" className="call-btn accept video-accept" onClick={() => onAccept(true)} aria-label="Answer with video"><Video size={22} /></button>
+                    <span>Video</span>
+                  </div>
+                  <div className="call-answer-option">
+                    <button type="button" className="call-btn audio-only" onClick={() => onAccept(false)} aria-label="Answer audio only"><Phone size={22} /></button>
+                    <span>Audio only</span>
+                  </div>
+                </>
+              ) : (
+                <div className="call-answer-option">
+                  <button type="button" className="call-btn accept" onClick={() => onAccept(false)} aria-label="Answer voice call"><Phone size={22} /></button>
+                  <span>Answer</span>
+                </div>
+              )}
+              <div className="call-answer-option">
+                <button type="button" className="call-btn end" onClick={onDecline} aria-label="Decline"><PhoneOff size={22} /></button>
+                <span>Decline</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <button type="button" className={`call-btn ${muted ? 'off' : ''}`} onClick={onMute} aria-label="Mute">{muted ? <MicOff size={21} /> : <Mic size={21} />}</button>
+              {video && <button type="button" className={`call-btn ${cameraOff ? 'off' : ''}`} onClick={onCamera} aria-label="Camera">{cameraOff ? <VideoOff size={21} /> : <Video size={21} />}</button>}
+              <button type="button" className="call-btn" onClick={onMinimize} aria-label="Minimize call"><Minimize2 size={21} /></button>
+              <button type="button" className="call-btn end" onClick={onEnd} aria-label="End call"><PhoneOff size={22} /></button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

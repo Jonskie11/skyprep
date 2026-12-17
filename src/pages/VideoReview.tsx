@@ -1,0 +1,299 @@
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { AlertTriangle, ArrowLeft, ExternalLink, Loader2, Play, Sparkles, Wand2, Youtube } from 'lucide-react';
+import { useApp } from '../store/store';
+import { useToast, SectionHead } from '../components/ui';
+import {
+  generateQuestionsWithAi,
+  isAiConfigured,
+  transcribeYouTubeWithAi,
+  youtubeVideoId,
+  type AiConfig,
+} from '../lib/ai';
+import { boardContextForSubject } from '../lib/boardBlueprint';
+import { wordCount } from '../lib/text';
+import { uid } from '../lib/utils';
+import type { Difficulty, Question, SourceDoc } from '../types';
+
+const COUNTS = [10, 20, 30];
+
+export function VideoReview() {
+  const { state, dispatch } = useApp();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const active = state.subjects.filter((subject) => subject.active);
+  const requestedSubject = searchParams.get('subject') ?? '';
+  const [url, setUrl] = useState(searchParams.get('url') ?? '');
+  const [subjectId, setSubjectId] = useState(
+    active.some((subject) => subject.id === requestedSubject) ? requestedSubject : active[0]?.id ?? ''
+  );
+  const [count, setCount] = useState(20);
+  const [difficulty, setDifficulty] = useState<Difficulty | 'mixed'>('mixed');
+  const [transcript, setTranscript] = useState('');
+  const [busy, setBusy] = useState<'transcribe' | 'generate' | null>(null);
+  const [step, setStep] = useState('');
+  const [error, setError] = useState('');
+  const videoId = youtubeVideoId(url);
+  const subject = active.find((item) => item.id === subjectId);
+  const config: AiConfig = useMemo(
+    () => ({
+      provider: state.settings.aiProvider,
+      apiKey: state.settings.aiApiKey,
+      model: state.settings.aiModel,
+      baseUrl: state.settings.aiBaseUrl,
+    }),
+    [state.settings.aiProvider, state.settings.aiApiKey, state.settings.aiModel, state.settings.aiBaseUrl]
+  );
+  const aiReady = isAiConfigured(config);
+  const canTranscribe = aiReady && config.provider === 'gemini';
+
+  const transcribe = async () => {
+    if (!videoId) {
+      setError('Paste a valid YouTube link first.');
+      return;
+    }
+    if (!aiReady) {
+      setError('Connect Gemini in Settings, or paste a transcript below and generate from it.');
+      return;
+    }
+    setBusy('transcribe');
+    setError('');
+    setStep('Gemini is watching the video and writing a study transcript…');
+    try {
+      const text = await transcribeYouTubeWithAi({ config, url });
+      setTranscript(text);
+      setStep(`Transcript ready · ${wordCount(text).toLocaleString()} words. Review it, then generate questions.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The video could not be transcribed.');
+      setStep('');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const generate = async () => {
+    if (!subject) {
+      setError('Choose a subject first.');
+      return;
+    }
+    if (wordCount(transcript) < 40) {
+      setError('Add a longer transcript first — at least a few paragraphs.');
+      return;
+    }
+    if (!aiReady) {
+      setError('Connect an AI provider in Settings first.');
+      return;
+    }
+    setBusy('generate');
+    setError('');
+    setStep(`Writing ${count} board-style questions from the video transcript…`);
+    try {
+      const generated = await generateQuestionsWithAi({
+        config,
+        text: transcript,
+        title: `YouTube review · ${videoId || 'video'}`,
+        subject: subject.name,
+        maxQuestions: count,
+        difficulty,
+        boardContext: boardContextForSubject(subject.name),
+      });
+      if (!generated.length) throw new Error('The AI did not return usable questions from this transcript.');
+      const now = new Date().toISOString();
+      const sourceId = `src_video_${videoId || uid('video')}`;
+      const questions: Question[] = generated.map((question) => ({
+        id: uid('q'),
+        subjectId: subject.id,
+        sourceId,
+        author: 'AI',
+        topic: 'Video review',
+        type: question.type,
+        stem: question.stem,
+        choices: question.choices,
+        answer: question.answer,
+        explanation: question.explanation,
+        excerpt: question.excerpt,
+        difficulty: question.difficulty,
+        tags: [...new Set([...question.tags, 'youtube', 'video-review', 'ai-generated'])],
+        createdAt: now,
+        origin: 'generated',
+      }));
+      const existing = state.sources.find((source) => source.id === sourceId);
+      if (existing) {
+        dispatch({ type: 'source/update', id: sourceId, patch: { text: transcript, generatedCount: existing.generatedCount + questions.length, wordCount: wordCount(transcript) } });
+        dispatch({ type: 'questions/add', questions });
+      } else {
+        const source: SourceDoc = {
+          id: sourceId,
+          subjectId: subject.id,
+          title: `YouTube review · ${videoId || 'video'}`,
+          author: 'YouTube',
+          kind: 'notes',
+          fileName: url,
+          text: transcript,
+          wordCount: wordCount(transcript),
+          createdAt: now,
+          generatedCount: questions.length,
+        };
+        dispatch({ type: 'source/add', source, questions });
+      }
+      toast({
+        title: `${questions.length} questions added`,
+        message: `From ${subject.name} video review. They are in your bank now.`,
+        tone: 'good',
+      });
+      setStep(`Added ${questions.length} questions to ${subject.name}.`);
+      navigate('/bank');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The AI could not generate questions from this video.');
+      setStep('');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div className="titles">
+          <div className="eyebrow">Video review lab</div>
+          <h1 className="page-title">Turn a YouTube review into a question set</h1>
+          <p className="page-sub">
+            Paste a lecture, review, or discussion video. Gemini watches it, writes a study transcript, and SkyPrep
+            turns that transcript into board-style questions with explanations.
+          </p>
+        </div>
+        <div className="page-actions">
+          <Link to="/videos" className="btn btn-ghost">
+            <Youtube /> Video library
+          </Link>
+          <Link to="/study" className="btn btn-ghost">
+            <ArrowLeft /> Study room
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid setup-grid" style={{ alignItems: 'start' }}>
+        <div className="stack stack-4">
+          <div className="card card-pad stack stack-4">
+            <SectionHead title="Video" action={<Youtube size={18} />} />
+            <div className="field">
+              <label className="label" htmlFor="video-url">YouTube link</label>
+              <input
+                id="video-url"
+                className="input"
+                placeholder="https://www.youtube.com/watch?v=..."
+                value={url}
+                onChange={(event) => {
+                  setUrl(event.target.value);
+                  setError('');
+                }}
+              />
+              <span className="help">Works with regular videos, Shorts, and live replays that have spoken audio.</span>
+            </div>
+
+            {videoId && (
+              <div className="video-embed">
+                <iframe
+                  src={`https://www.youtube-nocookie.com/embed/${videoId}`}
+                  title="YouTube video review"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                />
+              </div>
+            )}
+
+            <div className="row row-wrap gap-8">
+              <button type="button" className="btn btn-primary" onClick={() => void transcribe()} disabled={!videoId || busy !== null || !canTranscribe}>
+                {busy === 'transcribe' ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}
+                {busy === 'transcribe' ? 'Transcribing…' : 'Transcribe with Gemini'}
+              </button>
+              {videoId && (
+                <a className="btn btn-ghost" href={`https://www.youtube.com/watch?v=${videoId}`} target="_blank" rel="noreferrer">
+                  <ExternalLink size={15} /> Open on YouTube
+                </a>
+              )}
+            </div>
+            {!canTranscribe && (
+              <div className="banner warn">
+                <AlertTriangle size={16} />
+                <span>
+                  Video transcription needs Gemini. Connect it in <Link to="/settings" style={{ fontWeight: 700, textDecoration: 'underline' }}>Settings</Link>,
+                  or paste a transcript below.
+                </span>
+              </div>
+            )}
+            {step && <div className="banner"><Sparkles size={16} /><span>{step}</span></div>}
+            {error && <div className="banner warn"><AlertTriangle size={16} /><span>{error}</span></div>}
+          </div>
+
+          <div className="card card-pad stack stack-3">
+            <SectionHead title="Transcript" action={<span className="badge">{wordCount(transcript)} words</span>} />
+            <span className="help">
+              Gemini fills this in. You can also paste a transcript or your own notes if the video has no captions or
+              Gemini cannot access it.
+            </span>
+            <textarea
+              className="input video-transcript"
+              placeholder="Paste the video transcript or your notes here…"
+              value={transcript}
+              onChange={(event) => setTranscript(event.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="stack stack-4 setup-summary">
+          <div className="card card-pad card-sky stack stack-4">
+            <div className="row between">
+              <div className="eyebrow">Question set</div>
+              <Wand2 size={18} style={{ color: 'var(--accent-ink)' }} />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="video-subject">Subject</label>
+              <select id="video-subject" className="select" value={subjectId} onChange={(event) => setSubjectId(event.target.value)}>
+                {active.map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="label">How many questions?</label>
+              <div className="row row-wrap gap-8">
+                {COUNTS.map((value) => (
+                  <button type="button" key={value} className={`chip ${count === value ? 'active' : ''}`} onClick={() => setCount(value)}>
+                    {value}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="video-difficulty">Difficulty</label>
+              <select id="video-difficulty" className="select" value={difficulty} onChange={(event) => setDifficulty(event.target.value as Difficulty | 'mixed')}>
+                <option value="mixed">Mixed (recommended)</option>
+                <option value="easy">Easy</option>
+                <option value="medium">Medium</option>
+                <option value="hard">Hard</option>
+              </select>
+            </div>
+            <button type="button" className="btn btn-primary btn-lg btn-block" onClick={() => void generate()} disabled={busy !== null || !subject || !aiReady}>
+              {busy === 'generate' ? <Loader2 /> : <Play />}
+              {busy === 'generate' ? 'Writing questions…' : `Generate ${count} questions`}
+            </button>
+            <span className="tiny muted">Questions are saved to the bank and linked to a new Library source.</span>
+          </div>
+
+          <div className="card card-pad">
+            <div className="card-title mb-2">How it works</div>
+            <ul className="stack stack-2 small muted" style={{ lineHeight: 1.55 }}>
+              <li>Paste a public YouTube review or discussion.</li>
+              <li>Gemini watches the video and writes a detailed transcript.</li>
+              <li>SkyPrep turns the transcript into MCQs and true/false items.</li>
+              <li>Every item includes an explanation and the transcript source.</li>
+              <li>Use the bank to edit, print, or add the questions to a mock exam.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

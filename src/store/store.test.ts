@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { createSeedState } from './seed';
+import { reducer } from './store';
+import type { VideoItem } from '../types';
+
+describe('study deletion sync', () => {
+  it('removes a source and all of its questions when a deletion arrives', () => {
+    const state = createSeedState();
+    const source = state.sources.find((item) => state.questions.some((question) => question.sourceId === item.id));
+    expect(source).toBeTruthy();
+    if (!source) return;
+
+    const linked = state.questions.filter((question) => question.sourceId === source.id);
+    expect(linked.length).toBeGreaterThan(0);
+    const tracked = linked[0];
+    const withProgress = {
+      ...state,
+      progress: {
+        [tracked.id]: {
+          seen: 1,
+          correct: 1,
+          streak: 1,
+          level: 1,
+          lastResult: 'correct' as const,
+          lastSeen: '2026-01-01T00:00:00.000Z',
+          dueAt: null,
+        },
+      },
+      bookmarks: [tracked.id],
+    };
+
+    const next = reducer(withProgress, { type: 'study/deletions', sourceIds: [source.id], questionIds: [] });
+
+    expect(next.sources.some((item) => item.id === source.id)).toBe(false);
+    expect(next.questions.some((question) => question.sourceId === source.id)).toBe(false);
+    expect(next.progress[tracked.id]).toBeUndefined();
+    expect(next.bookmarks).not.toContain(tracked.id);
+  });
+
+  it('removes individually deleted questions and their progress', () => {
+    const state = createSeedState();
+    const question = state.questions[0];
+    expect(question).toBeTruthy();
+    if (!question) return;
+
+    const next = reducer(state, { type: 'study/deletions', sourceIds: [], questionIds: [question.id] });
+
+    expect(next.questions.some((item) => item.id === question.id)).toBe(false);
+    expect(next.progress[question.id]).toBeUndefined();
+  });
+});
+
+
+describe('video library', () => {
+  const video: VideoItem = {
+    id: 'vid_test',
+    subjectId: 'sub_personality',
+    videoId: 'dQw4w9WgXcQ',
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    title: 'Test review',
+    channel: 'Reviewer',
+    thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    watchCount: 0,
+  };
+
+  it('adds, updates, and removes a saved video', () => {
+    const added = reducer(createSeedState(), { type: 'video/add', video });
+    expect(added.videos).toHaveLength(1);
+    const updated = reducer(added, {
+      type: 'video/update',
+      id: video.id,
+      patch: { favorite: true, watchCount: 1 },
+    });
+    expect(updated.videos[0]).toMatchObject({ favorite: true, watchCount: 1 });
+    const removed = reducer(updated, { type: 'video/delete', id: video.id });
+    expect(removed.videos).toHaveLength(0);
+  });
+
+  it('removes videos when their subject is deleted', () => {
+    const added = reducer(createSeedState(), { type: 'video/add', video });
+    const removed = reducer(added, { type: 'subject/delete', id: video.subjectId });
+    expect(removed.videos.some((item) => item.id === video.id)).toBe(false);
+  });
+});

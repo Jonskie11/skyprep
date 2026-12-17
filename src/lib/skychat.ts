@@ -1,0 +1,246 @@
+import { getSupabase, tokenClient, tokenUserId, signOutSupabase, setSessionTokens } from './supabase';
+
+const configured = import.meta.env.VITE_SKYCHAT_URL || '';
+const configuredAuth = import.meta.env.VITE_SKYCHAT_AUTH_URL || '';
+const browser = typeof window !== 'undefined' ? window : null;
+const host = browser?.location.hostname || 'localhost';
+const local = host === 'localhost' || host === '127.0.0.1';
+const baseUri = browser?.document?.baseURI || browser?.location.href || '';
+const sameOriginUrl = baseUri ? new URL('./skychat/', baseUri).toString().replace(/\/$/, '') : '';
+const localDev = local && Boolean(browser?.location.port) && browser?.location.port !== '12001';
+const packaged = Boolean(
+  browser
+  && (browser.location.protocol === 'file:'
+    || (browser as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+    || (browser as unknown as { skyprepDesktop?: { isDesktop?: boolean } }).skyprepDesktop?.isDesktop)
+);
+const relative = configured.startsWith('/') || configured.startsWith('./') || configured.startsWith('../');
+const configuredUrl = configured && browser && !(packaged && relative)
+  ? new URL(configured, baseUri).toString()
+  : packaged ? '' : configured;
+
+const originOf = (value: string) => {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return 'http://localhost';
+  }
+};
+
+export const SKYCHAT_URL = (configuredUrl || (localDev ? 'http://localhost:12001' : sameOriginUrl)).replace(/\/$/, '');
+export const SKYCHAT_ORIGIN = originOf(SKYCHAT_URL);
+export const SKYCHAT_AUTH_URL = (
+  configuredAuth && browser ? new URL(configuredAuth, baseUri).toString() : SKYCHAT_URL
+).replace(/\/$/, '');
+export const SKYCHAT_AUTH_ORIGIN = originOf(SKYCHAT_AUTH_URL);
+const appAuthBase = (() => {
+  try {
+    const url = new URL(SKYCHAT_AUTH_URL);
+    if (/\/skychat\/?$/.test(url.pathname)) {
+      url.pathname = url.pathname.replace(/\/skychat\/?$/, '/');
+    }
+    return url.toString().replace(/\/$/, '');
+  } catch {
+    return SKYCHAT_AUTH_URL;
+  }
+})();
+export const APP_AUTH_URL = appAuthBase;
+export const GOOGLE_AUTH_URL = `${APP_AUTH_URL}/?auth=google`;
+export const SESSION_KEY = 'skyprep.skychat.session';
+
+export interface SkyAccount {
+  id: string;
+  name: string;
+  email: string;
+  buddyCode?: string;
+  avatarUrl?: string;
+}
+
+export interface SkySession {
+  token: string;
+  refreshToken?: string;
+  user: SkyAccount;
+  offline?: boolean;
+}
+
+function accountFromProfile(row: Record<string, unknown> | null | undefined): SkyAccount | null {
+  if (!row?.id) return null;
+  return {
+    id: String(row.id),
+    name: String(row.name || ''),
+    email: String(row.email || ''),
+    buddyCode: row.buddy_code ? String(row.buddy_code) : undefined,
+    avatarUrl: row.avatar_url ? String(row.avatar_url) : undefined,
+  };
+}
+
+export function loadSession(): SkySession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SkySession;
+    return parsed?.token && parsed?.user?.id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(session: SkySession) {
+  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+}
+
+export function clearSession() {
+  localStorage.removeItem(SESSION_KEY);
+  try {
+    localStorage.removeItem('skyprep.supabase');
+    localStorage.removeItem('skyprep.supabase-code-verifier');
+  } catch {
+    // Storage can be unavailable; the in-memory session is still cleared.
+  }
+  void signOutSupabase();
+}
+
+export function currentAccountId(): string {
+  return loadSession()?.user?.id || 'guest';
+}
+
+export async function hydrateSavedSession(): Promise<SkySession | null> {
+  const saved = loadSession();
+  if (!saved) return null;
+  if (saved.refreshToken) await setSessionTokens(saved.token, saved.refreshToken);
+  return saved;
+}
+
+export function consumeAuthReturn(): SkySession | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get('skyprep_token');
+  const rawUser = params.get('skyprep_user');
+  const refreshToken = params.get('skyprep_refresh') || undefined;
+  if (!token || !rawUser) return null;
+  try {
+    const user = JSON.parse(rawUser) as SkyAccount;
+    if (!user?.id) return null;
+    params.delete('skyprep_token');
+    params.delete('skyprep_user');
+    params.delete('skyprep_refresh');
+    const query = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+    return { token, refreshToken, user };
+  } catch {
+    return null;
+  }
+}
+
+async function profileForToken(token: string): Promise<SkyAccount> {
+  const client = tokenClient(token);
+  if (!client) throw new Error('Supabase is not configured.');
+  const id = tokenUserId(token);
+  if (!id) throw new Error('Sign in again.');
+  const { data, error } = await client.from('profiles').select('*').eq('id', id).maybeSingle();
+  if (error) {
+    const failure = new Error(error.message) as Error & { status?: number };
+    failure.status = (error as { status?: number }).status || 401;
+    throw failure;
+  }
+  const account = accountFromProfile(data);
+  if (!account) throw new Error('Your profile is not ready yet. Try again in a moment.');
+  return account;
+}
+
+export async function skySessionFromAccessToken(accessToken: string, refreshToken?: string): Promise<SkySession> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      return { token: accessToken, refreshToken, user: await profileForToken(accessToken) };
+    } catch (error) {
+      lastError = error;
+      const status = (error as { status?: number }).status;
+      if (status === 401) break;
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Could not load your profile.');
+}
+
+export async function startGoogleOAuth(redirectTo?: string): Promise<void> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase is not configured for this build.');
+  const target = redirectTo || `${window.location.origin}${window.location.pathname}`;
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: target,
+      queryParams: { prompt: 'select_account' },
+    },
+  });
+  if (error) throw error;
+}
+
+export async function login(email: string, password: string): Promise<SkySession> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase is not configured for this build.');
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) throw error;
+  if (!data.session) throw new Error('Could not open the session.');
+  return {
+    token: data.session.access_token,
+    refreshToken: data.session.refresh_token,
+    user: await profileForToken(data.session.access_token),
+  };
+}
+
+export async function register(name: string, email: string, password: string): Promise<SkySession> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase is not configured for this build.');
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password,
+    options: { data: { name }, emailRedirectTo: `${window.location.origin}${window.location.pathname}` },
+  });
+  if (error) throw error;
+  if (!data.session) {
+    throw new Error('Check your email to confirm your account, then sign in.');
+  }
+  return {
+    token: data.session.access_token,
+    refreshToken: data.session.refresh_token,
+    user: await profileForToken(data.session.access_token),
+  };
+}
+
+export async function restoreSupabaseSession(): Promise<SkySession | null> {
+  const supabase = getSupabase();
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  if (!data.session) return null;
+  const account = await fetchAccount(data.session.access_token);
+  return {
+    token: data.session.access_token,
+    refreshToken: data.session.refresh_token,
+    user: account,
+  };
+}
+
+export async function fetchAccount(token: string): Promise<SkyAccount> {
+  try {
+    return await profileForToken(token);
+  } catch (error) {
+    const saved = loadSession();
+    if (saved?.refreshToken) {
+      const refreshed = await setSessionTokens(saved.token, saved.refreshToken);
+      if (refreshed?.access_token) return profileForToken(refreshed.access_token);
+    }
+    throw error;
+  }
+}
+
+export function chatUrl(theme?: 'light' | 'dark', accent?: string, background?: string): string {
+  const url = new URL(`${SKYCHAT_URL.replace(/\/$/, '')}/`);
+  url.searchParams.set('embed', 'skyprep');
+  if (typeof window !== 'undefined') url.searchParams.set('parent', window.location.origin);
+  if (theme) url.searchParams.set('theme', theme);
+  if (accent) url.searchParams.set('accent', accent);
+  if (background) url.searchParams.set('background', background);
+  return url.toString();
+}

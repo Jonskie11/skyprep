@@ -1,0 +1,677 @@
+import { currentUser, getRequestClient } from './supabase.js';
+
+const URL_CACHE = new Map();
+
+function fail(message, status = 400) {
+  const error = new Error(message);
+  error.status = status;
+  throw error;
+}
+
+function asJson(value, fallback = {}) {
+  if (value && typeof value === 'object') return value;
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === 'object' ? parsed : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
+function safeName(name = 'file') {
+  return String(name).replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100) || 'file';
+}
+
+function normalizeCode(value) {
+  const raw = String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return raw ? (raw.startsWith('SKY') ? raw : `SKY${raw}`) : '';
+}
+
+function profile(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name || '',
+    email: row.email || '',
+    avatarUrl: row.avatar_url || '',
+    accent: row.accent || 'sky',
+    buddyCode: row.buddy_code || '',
+    hasE2eKey: Boolean(row.public_jwk),
+    createdAt: row.created_at,
+  };
+}
+
+async function clientOrThrow() {
+  const client = await getRequestClient();
+  if (!client) fail('Sign in to continue.', 401);
+  return client;
+}
+
+async function uidOrThrow() {
+  const user = await currentUser();
+  if (!user?.id) fail('Sign in to continue.', 401);
+  return user.id;
+}
+
+async function signedUrl(client, file) {
+  if (!file?.bucket || !file?.path) return '';
+  const key = `${file.bucket}/${file.path}`;
+  const cached = URL_CACHE.get(key);
+  if (cached && cached.expires > Date.now() + 60_000) return cached.url;
+  const { data, error } = await client.storage.from(file.bucket).createSignedUrl(file.path, 60 * 60);
+  if (error || !data?.signedUrl) return '';
+  URL_CACHE.set(key, { url: data.signedUrl, expires: Date.now() + 55 * 60 * 1000 });
+  return data.signedUrl;
+}
+
+async function filePayload(client, row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.original_name,
+    mime: row.mime,
+    size: Number(row.size || 0),
+    url: await signedUrl(client, row),
+  };
+}
+
+async function profilesByIds(client, ids) {
+  const unique = [...new Set((ids || []).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const { data, error } = await client.from('profiles').select('*').in('id', unique);
+  if (error) throw new Error(error.message);
+  return new Map((data || []).map((row) => [row.id, row]));
+}
+
+async function filesByIds(client, ids) {
+  const unique = [...new Set((ids || []).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const { data, error } = await client.from('files').select('*').in('id', unique);
+  if (error) throw new Error(error.message);
+  return new Map((data || []).map((row) => [row.id, row]));
+}
+
+async function reactionsByMessageIds(client, ids) {
+  const unique = [...new Set((ids || []).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const { data, error } = await client.from('message_reactions').select('*').in('message_id', unique);
+  if (error) throw new Error(error.message);
+  const grouped = new Map();
+  for (const row of data || []) {
+    if (!grouped.has(row.message_id)) grouped.set(row.message_id, []);
+    grouped.get(row.message_id).push(row);
+  }
+  return grouped;
+}
+
+function groupReactions(rows = [], profiles = new Map()) {
+  const grouped = new Map();
+  for (const row of rows) {
+    const current = grouped.get(row.emoji) || { emoji: row.emoji, count: 0, users: [] };
+    current.count += 1;
+    current.users.push({
+      id: row.user_id,
+      name: profiles.get(row.user_id)?.name || 'Someone',
+    });
+    grouped.set(row.emoji, current);
+  }
+  return [...grouped.values()];
+}
+
+async function hydrateMessages(client, rows) {
+  const list = rows || [];
+  if (!list.length) return [];
+  const senderIds = list.map((row) => row.sender_id);
+  const fileIds = list.map((row) => row.file_id);
+  const messageIds = list.map((row) => row.id);
+  const replyIds = list.map((row) => row.reply_to_id);
+  const [profiles, files, reactions] = await Promise.all([
+    profilesByIds(client, senderIds),
+    filesByIds(client, fileIds),
+    reactionsByMessageIds(client, messageIds),
+  ]);
+  const replies = new Map(list.map((row) => [row.id, row]));
+  const missingReplies = [...new Set(replyIds.filter((id) => id && !replies.has(id)))];
+  if (missingReplies.length) {
+    const { data, error } = await client.from('messages').select('*').in('id', missingReplies);
+    if (error) throw new Error(error.message);
+    for (const row of data || []) replies.set(row.id, row);
+  }
+  const replyProfiles = await profilesByIds(client, [...replies.values()].map((row) => row.sender_id));
+  const replyFiles = await filesByIds(client, [...replies.values()].map((row) => row.file_id));
+  const result = [];
+  for (const row of list) {
+    const sender = profile(profiles.get(row.sender_id));
+    const file = await filePayload(client, files.get(row.file_id));
+    const replyRow = row.reply_to_id ? replies.get(row.reply_to_id) : null;
+    const replyFile = replyRow?.file_id ? replyFiles.get(replyRow.file_id) : null;
+    const meta = asJson(row.meta);
+    result.push({
+      id: row.id,
+      conversationId: row.conversation_id,
+      senderId: row.sender_id,
+      sender,
+      body: row.body || '',
+      kind: row.kind || 'text',
+      meta,
+      encrypted: Boolean(meta.encrypted),
+      forwarded: Boolean(row.forwarded),
+      replyTo: replyRow
+        ? {
+            id: replyRow.id,
+            senderName: profile(replyProfiles.get(replyRow.sender_id))?.name || 'Someone',
+            body: replyRow.body || '',
+            kind: replyRow.kind || 'text',
+            meta: asJson(replyRow.meta),
+            encrypted: Boolean(asJson(replyRow.meta).encrypted),
+            fileName: replyFile?.original_name || '',
+          }
+        : null,
+      reactions: groupReactions(reactions.get(row.id) || [], profiles),
+      createdAt: row.created_at,
+      deliveredAt: row.delivered_at || null,
+      readAt: row.read_at || null,
+      file,
+    });
+  }
+  return result;
+}
+
+export async function fetchMessageById(id) {
+  const client = await clientOrThrow();
+  const { data, error } = await client.from('messages').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const [message] = await hydrateMessages(client, [data]);
+  return message || null;
+}
+
+async function hydrateStories(client, rows) {
+  const list = rows || [];
+  if (!list.length) return [];
+  const owners = await profilesByIds(client, list.map((row) => row.owner_id));
+  const files = await filesByIds(client, list.map((row) => row.file_id));
+  return Promise.all(list.map(async (row) => ({
+    id: row.id,
+    owner: profile(owners.get(row.owner_id)),
+    kind: row.kind || 'text',
+    text: row.text || '',
+    caption: row.caption || '',
+    gifUrl: row.gif_url || '',
+    musicUrl: row.music_url || '',
+    musicTitle: row.music_title || '',
+    background: row.background || 'sky',
+    file: await filePayload(client, files.get(row.file_id)),
+    createdAt: row.created_at,
+    expiresAt: new Date(new Date(row.created_at).getTime() + 24 * 60 * 60 * 1000).toISOString(),
+  })));
+}
+
+export async function fetchReactions(messageId) {
+  const client = await clientOrThrow();
+  const rows = await reactionsByMessageIds(client, [messageId]);
+  const users = await profilesByIds(client, (rows.get(messageId) || []).map((row) => row.user_id));
+  return groupReactions(rows.get(messageId) || [], users);
+}
+
+export async function markConversationRead(conversationId) {
+  const client = await clientOrThrow();
+  const { error } = await client.rpc('mark_conversation_read', { cid: conversationId });
+  if (error) throw new Error(error.message);
+}
+
+export async function fetchStoryById(id) {
+  const client = await clientOrThrow();
+  const { data, error } = await client.from('stories').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const [story] = await hydrateStories(client, [data]);
+  return story || null;
+}
+
+async function conversationSummaries(client, onlyId = '') {
+  const me = await uidOrThrow();
+  let query = client
+    .from('conversations')
+    .select('id, created_at, updated_at, theme, conversation_members(user_id, last_read_at)')
+    .order('updated_at', { ascending: false });
+  if (onlyId) query = query.eq('id', onlyId);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  const memberIds = [...new Set((data || []).flatMap((row) => (row.conversation_members || []).map((m) => m.user_id)))];
+  const profiles = await profilesByIds(client, memberIds);
+  const result = [];
+  for (const row of data || []) {
+    const members = row.conversation_members || [];
+    const peerMember = members.find((member) => member.user_id !== me) || members[0] || null;
+    const { data: lastRows, error: lastError } = await client
+      .from('messages')
+      .select('*')
+      .eq('conversation_id', row.id)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (lastError) throw new Error(lastError.message);
+    const last = lastRows?.[0] ? (await hydrateMessages(client, [lastRows[0]]))[0] : null;
+    result.push({
+      id: row.id,
+      updatedAt: row.updated_at,
+      peer: peerMember ? profile(profiles.get(peerMember.user_id)) : null,
+      theme: row.theme || null,
+      lastMessage: last,
+    });
+  }
+  return result;
+}
+
+async function uploadFile(client, ownerId, bucket, path, file) {
+  if (!file || typeof file === 'string') return null;
+  const { error } = await client.storage.from(bucket).upload(path, file, {
+    contentType: file.type || 'application/octet-stream',
+    upsert: false,
+  });
+  if (error) throw new Error(error.message);
+  const row = {
+    owner_id: ownerId,
+    bucket,
+    path,
+    original_name: String(file.name || 'file').slice(0, 180),
+    mime: file.type || 'application/octet-stream',
+    size: Number(file.size || 0),
+  };
+  const { data, error: insertError } = await client.from('files').insert(row).select('*').single();
+  if (insertError) {
+    try { await client.storage.from(bucket).remove([path]); } catch { /* best effort */ }
+    throw new Error(insertError.message);
+  }
+  return data;
+}
+
+function storyValues(form) {
+  const kind = ['text', 'photo', 'gif', 'music', 'emoji'].includes(String(form.get('kind') || ''))
+    ? String(form.get('kind'))
+    : 'text';
+  const safeUrl = (value) => {
+    const text = String(value || '').slice(0, 1200);
+    return /^https?:\/\//i.test(text) ? text : '';
+  };
+  return {
+    kind,
+    text: String(form.get('text') || '').slice(0, 600),
+    caption: String(form.get('caption') || '').slice(0, 300),
+    gif_url: safeUrl(form.get('gifUrl')),
+    music_url: safeUrl(form.get('musicUrl')),
+    music_title: String(form.get('musicTitle') || '').slice(0, 120),
+    background: String(form.get('background') || 'sky').slice(0, 24),
+  };
+}
+
+async function apiMe(method, body) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  if (method === 'PATCH') {
+    const raw = body?.nickname ?? body?.name;
+    const name = String(raw || '').trim().replace(/\s+/g, ' ');
+    if (!name) fail('Add a nickname first.');
+    if (name.length > 40) fail('Keep the nickname to 40 characters or fewer.');
+    const { data, error } = await client.from('profiles').update({ name }).eq('id', me).select('*').single();
+    if (error) throw new Error(error.message);
+    return { user: profile(data) };
+  }
+  const { data, error } = await client.from('profiles').select('*').eq('id', me).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) fail('Profile not found. Sign in again.', 401);
+  return { user: profile(data) };
+}
+
+function isTestProfile(row) {
+  const email = String(row?.email || '').toLowerCase();
+  const name = String(row?.name || '').toLowerCase();
+  return email.startsWith('skyprep.test') || email.startsWith('skyprep_test') || name.includes('skyprep test');
+}
+
+async function apiUsers(query) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const q = String(query.get('q') || '').trim().toLowerCase().slice(0, 254);
+  if (!q || !q.includes('@')) return { users: [] };
+  const { data, error } = await client
+    .from('profiles')
+    .select('*')
+    .neq('id', me)
+    .ilike('email', q)
+    .limit(1);
+  if (error) throw new Error(error.message);
+  return { users: (data || []).filter((row) => !isTestProfile(row)).map(profile) };
+}
+
+async function apiStories(method, id, form) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  if (method === 'GET') {
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { data, error } = await client.from('stories').select('*').gte('created_at', cutoff).order('created_at', { ascending: false }).limit(80);
+    if (error) throw new Error(error.message);
+    return { stories: await hydrateStories(client, data) };
+  }
+  if (method === 'DELETE') {
+    const { data: story, error } = await client.from('stories').select('*').eq('id', id).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!story) fail('That story was not found.', 404);
+    const { error: deleteError } = await client.from('stories').delete().eq('id', id);
+    if (deleteError) throw new Error(deleteError.message);
+    if (story.file_id) {
+      const { data: file } = await client.from('files').select('*').eq('id', story.file_id).maybeSingle();
+      if (file) {
+        try { await client.storage.from(file.bucket).remove([file.path]); } catch { /* best effort */ }
+        try { await client.from('files').delete().eq('id', file.id); } catch { /* best effort */ }
+      }
+    }
+    return { ok: true };
+  }
+  const values = storyValues(form);
+  if (values.kind === 'photo' && !form.get('file')) fail('Choose a photo for your story.');
+  if (values.kind === 'text' && !values.text.trim()) fail('Write something for your story.');
+  const storyId = crypto.randomUUID();
+  const file = form.get('file');
+  let fileRow = null;
+  if (file && typeof file !== 'string') {
+    fileRow = await uploadFile(client, me, 'story-media', `${me}/${storyId}/${safeName(file.name)}`, file);
+  }
+  const { data, error } = await client
+    .from('stories')
+    .insert({ id: storyId, owner_id: me, ...values, file_id: fileRow?.id || null })
+    .select('*')
+    .single();
+  if (error) {
+    if (fileRow) {
+      try { await client.storage.from(fileRow.bucket).remove([fileRow.path]); } catch { /* best effort */ }
+      try { await client.from('files').delete().eq('id', fileRow.id); } catch { /* best effort */ }
+    }
+    throw new Error(error.message);
+  }
+  const [story] = await hydrateStories(client, [data]);
+  return { story };
+}
+
+async function apiConversations(method, body) {
+  const client = await clientOrThrow();
+  if (method === 'GET') return { conversations: await conversationSummaries(client) };
+  let peerId = String(body?.peerId || '');
+  const code = normalizeCode(body?.code);
+  if (!peerId && code) {
+    const { data, error } = await client.from('profiles').select('id').eq('buddy_code', code).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) fail('That study buddy code was not found.', 404);
+    peerId = data.id;
+  }
+  if (!peerId) fail('Choose a study buddy or enter their code.');
+  const { data, error } = await client.rpc('create_direct_conversation', { peer_id: peerId });
+  if (error) throw new Error(error.message);
+  const createdId = Array.isArray(data) ? data[0] : data;
+  if (!createdId) fail('Could not open that chat.');
+  const conversations = await conversationSummaries(client, createdId);
+  return { conversation: conversations[0] || null };
+}
+
+async function apiConversationTheme(id, body) {
+  const client = await clientOrThrow();
+  const raw = body?.theme || {};
+  const theme = {
+    preset: String(raw.preset || 'sky').slice(0, 40),
+    photo: typeof raw.photo === 'string' ? raw.photo : '',
+    transparency: Math.min(95, Math.max(0, Number(raw.transparency) || 18)),
+    size: Math.min(180, Math.max(40, Number(raw.size) || 100)),
+  };
+  if (theme.photo && !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(theme.photo)) {
+    fail('That photo could not be saved.');
+  }
+  if (theme.photo.length > 3_500_000) fail('That photo is too large to share.', 413);
+  const { error } = await client.from('conversations').update({ theme }).eq('id', id);
+  if (error) throw new Error(error.message);
+  return { theme };
+}
+
+async function apiMessages(method, conversationId, form) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  if (method === 'GET') {
+    try { await client.rpc('mark_conversation_read', { cid: conversationId }); } catch { /* read receipts are best effort */ }
+    const { data, error } = await client
+      .from('messages')
+      .select('*')
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (error) throw new Error(error.message);
+    return { messages: await hydrateMessages(client, (data || []).slice().reverse()) };
+  }
+  const body = String(form.get('body') || '').slice(0, 20000);
+  const kind = ['text', 'devotion', 'contact', 'encrypted', 'call'].includes(String(form.get('kind') || ''))
+    ? String(form.get('kind'))
+    : 'text';
+  const replyToId = String(form.get('replyToId') || '') || null;
+  let meta = {};
+  try {
+    meta = asJson(String(form.get('meta') || '{}'));
+  } catch {
+    fail('The message attachment is not valid.');
+  }
+  const messageId = crypto.randomUUID();
+  const file = form.get('file');
+  let fileRow = null;
+  if (file && typeof file !== 'string') {
+    fileRow = await uploadFile(client, me, 'chat-files', `${conversationId}/${messageId}/${safeName(file.name)}`, file);
+  }
+  if (!body && !fileRow && kind === 'text') fail('Write a message or attach something.');
+  const { data, error } = await client
+    .from('messages')
+    .insert({
+      id: messageId,
+      conversation_id: conversationId,
+      sender_id: me,
+      body,
+      kind,
+      meta,
+      reply_to_id: replyToId,
+      forwarded: false,
+      file_id: fileRow?.id || null,
+    })
+    .select('*')
+    .single();
+  if (error) {
+    if (fileRow) {
+      try { await client.storage.from(fileRow.bucket).remove([fileRow.path]); } catch { /* best effort */ }
+      try { await client.from('files').delete().eq('id', fileRow.id); } catch { /* best effort */ }
+    }
+    throw new Error(error.message);
+  }
+  const [message] = await hydrateMessages(client, [data]);
+  return { message };
+}
+
+async function apiMessageDelete(id) {
+  const client = await clientOrThrow();
+  const { data: message, error } = await client.from('messages').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!message) fail('That message was not found.', 404);
+  const { error: deleteError } = await client.from('messages').delete().eq('id', id);
+  if (deleteError) throw new Error(deleteError.message);
+  if (message.file_id) {
+    const { data: file } = await client.from('files').select('*').eq('id', message.file_id).maybeSingle();
+    if (file) {
+      const { count } = await client.from('messages').select('id', { count: 'exact', head: true }).eq('file_id', file.id);
+      if (!count) {
+        try { await client.storage.from(file.bucket).remove([file.path]); } catch { /* best effort */ }
+        try { await client.from('files').delete().eq('id', file.id); } catch { /* best effort */ }
+      }
+    }
+  }
+  return { ok: true };
+}
+
+async function apiReaction(messageId, body) {
+  const client = await clientOrThrow();
+  const emoji = String(body?.emoji || '').trim().slice(0, 16);
+  if (!emoji) fail('Choose a reaction.');
+  const { error } = await client.rpc('toggle_reaction', { msg_id: messageId, emoji });
+  if (error) throw new Error(error.message);
+  const rows = await reactionsByMessageIds(client, [messageId]);
+  const users = await profilesByIds(client, (rows.get(messageId) || []).map((row) => row.user_id));
+  return { reactions: groupReactions(rows.get(messageId) || [], users) };
+}
+
+async function copyFileToConversation(client, ownerId, fileId, conversationId, messageId) {
+  const { data: file } = await client.from('files').select('*').eq('id', fileId).maybeSingle();
+  if (!file) return null;
+  const url = await signedUrl(client, file);
+  if (!url) return null;
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  const blob = await response.blob();
+  const name = safeName(file.original_name || 'file');
+  const copy = new File([blob], name, { type: file.mime || blob.type || 'application/octet-stream' });
+  return uploadFile(client, ownerId, 'chat-files', `${conversationId}/${messageId}/${name}`, copy);
+}
+
+async function apiForward(messageId, body) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const targets = Array.isArray(body?.conversationIds) ? body.conversationIds.slice(0, 20) : [];
+  if (!targets.length) fail('Choose where to forward this message.');
+  const { data: source, error } = await client.from('messages').select('*').eq('id', messageId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!source) fail('That message was not found.', 404);
+  const inserted = [];
+  for (const conversationId of targets) {
+    const nextId = crypto.randomUUID();
+    let fileRow = null;
+    if (source.file_id) {
+      try {
+        fileRow = await copyFileToConversation(client, me, source.file_id, conversationId, nextId);
+      } catch {
+        // Forward the text if the attachment cannot be copied.
+      }
+    }
+    if (!source.body && !fileRow) continue;
+    const { data, error: insertError } = await client
+      .from('messages')
+      .insert({
+        id: nextId,
+        conversation_id: conversationId,
+        sender_id: me,
+        body: source.body,
+        kind: source.kind,
+        meta: source.meta,
+        file_id: fileRow?.id || null,
+        forwarded: true,
+      })
+      .select('*')
+      .single();
+    if (insertError) {
+      if (fileRow) {
+        try { await client.storage.from(fileRow.bucket).remove([fileRow.path]); } catch { /* best effort */ }
+        try { await client.from('files').delete().eq('id', fileRow.id); } catch { /* best effort */ }
+      }
+      continue;
+    }
+    inserted.push(data);
+  }
+  if (!inserted.length) fail('You are not a member of those chats.');
+  return { messages: await hydrateMessages(client, inserted) };
+}
+
+async function apiFile(id) {
+  const client = await clientOrThrow();
+  const { data, error } = await client.from('files').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) fail('File not found.', 404);
+  return { url: await signedUrl(client, data) };
+}
+
+export async function supabaseApi(path, options = {}) {
+  const parsed = new URL(path, 'http://local');
+  const pathname = parsed.pathname;
+  const method = String(options.method || (options.form || options.body !== undefined ? 'POST' : 'GET')).toUpperCase();
+  const body = options.body;
+  const form = options.form;
+
+  if (pathname === '/api/config') {
+    return {
+      supabaseUrl: import.meta.env.VITE_SUPABASE_URL || '',
+      supabaseKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '',
+      googleClientId: '',
+      skyprepUrl: import.meta.env.VITE_SKYPREP_URL || '',
+    };
+  }
+  if (pathname === '/api/me') return apiMe(method, body);
+  if (pathname === '/api/users') return apiUsers(parsed.searchParams);
+  if (pathname === '/api/keys' && method === 'PUT') {
+    const client = await clientOrThrow();
+    const me = await uidOrThrow();
+    const key = body?.publicKey;
+    if (!key || key.kty !== 'EC' || key.crv !== 'P-256' || !key.x || !key.y) fail('That public key is not valid.');
+    const { error } = await client.from('profiles').update({ public_jwk: key }).eq('id', me);
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  }
+  let match = pathname.match(/^\/api\/users\/([^/]+)\/key$/);
+  if (match) {
+    const client = await clientOrThrow();
+    const me = await uidOrThrow();
+    const { data, error } = await client.from('profiles').select('*').eq('id', match[1]).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) fail('This study buddy was not found.', 404);
+    if (data.id !== me) {
+      const { data: shared } = await client.rpc('shares_conversation_with', { other_id: data.id });
+      if (!shared) fail('You can only read keys from your study buddies.', 403);
+    }
+    if (!data.public_jwk) fail('This study buddy has not set up encryption yet.', 404);
+    return { publicKey: data.public_jwk };
+  }
+  if (pathname === '/api/stories') return apiStories(method, '', form);
+  match = pathname.match(/^\/api\/stories\/([^/]+)$/);
+  if (match && method === 'DELETE') return apiStories('DELETE', match[1]);
+  if (pathname === '/api/conversations') return apiConversations(method, body);
+  match = pathname.match(/^\/api\/conversations\/([^/]+)\/theme$/);
+  if (match && method === 'PUT') return apiConversationTheme(match[1], body);
+  match = pathname.match(/^\/api\/conversations\/([^/]+)\/messages$/);
+  if (match) return apiMessages(method, match[1], form || new FormData());
+  match = pathname.match(/^\/api\/conversations\/([^/]+)$/);
+  if (match && method === 'DELETE') {
+    const client = await clientOrThrow();
+    const me = await uidOrThrow();
+    const { data: rows } = await client.from('messages').select('file_id').eq('conversation_id', match[1]).not('file_id', 'is', null);
+    const fileIds = [...new Set((rows || []).map((row) => row.file_id).filter(Boolean))];
+    for (const fileId of fileIds) {
+      const { data: file } = await client.from('files').select('*').eq('id', fileId).maybeSingle();
+      if (!file || file.owner_id !== me) continue;
+      const { count } = await client.from('messages').select('id', { count: 'exact', head: true }).eq('file_id', fileId);
+      if (count && count > 1) continue;
+      try {
+        await client.storage.from(file.bucket).remove([file.path]);
+        await client.from('files').delete().eq('id', fileId);
+      } catch {
+        // Leave the file row if storage cleanup fails.
+      }
+    }
+    const { error } = await client.from('conversations').delete().eq('id', match[1]);
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  }
+  match = pathname.match(/^\/api\/messages\/([^/]+)\/reactions$/);
+  if (match) return apiReaction(match[1], body);
+  match = pathname.match(/^\/api\/messages\/([^/]+)\/forward$/);
+  if (match) return apiForward(match[1], body);
+  match = pathname.match(/^\/api\/messages\/([^/]+)$/);
+  if (match && method === 'DELETE') return apiMessageDelete(match[1]);
+  match = pathname.match(/^\/api\/files\/([^/]+)$/);
+  if (match) return apiFile(match[1]);
+
+  if (pathname.startsWith('/api/auth/')) {
+    fail('Use the Supabase sign-in screen for this build.', 410);
+  }
+  fail(`Unknown SkyChat endpoint: ${pathname}`, 404);
+}

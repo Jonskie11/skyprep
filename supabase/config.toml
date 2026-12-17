@@ -1,0 +1,4 @@
+project_id = "hgpvpplcwrpvejkvgbdb"
+
+[functions.gemini-proxy]
+verify_jwt = true
