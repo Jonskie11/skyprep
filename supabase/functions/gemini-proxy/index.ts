@@ -141,13 +141,14 @@ async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: stri
   const selected = String(body.model ?? '').replace(/^models\//, '').trim();
   const discovered = await availableModels(apiKey);
   const selectedAvailable = !discovered.length || discovered.includes(selected);
+  const discoveredFlash = discovered.filter((name) => /flash/i.test(name)).slice(0, 4);
   const candidates = [
     ...new Set([
       selectedAvailable ? selected : '',
-      ...discovered,
+      ...discoveredFlash,
       ...FALLBACK_MODELS,
     ].filter(Boolean)),
-  ];
+  ].slice(0, 8);
   let lastError = 'Gemini did not return an answer.';
 
   for (const model of candidates) {
