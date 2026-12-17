@@ -88,8 +88,19 @@ describe('AI conversation history', () => {
       questions: seed.questions.filter((question) => question.type !== 'application'),
     };
     const migrated = migrateState(oldState);
-    expect(migrated.version).toBe(5);
+    expect(migrated.version).toBe(6);
     expect(migrated.questions.filter((question) => question.type === 'application').length).toBeGreaterThan(0);
+  });
+
+  it('switches keyless Gemini settings to the built-in SkyPrep AI', () => {
+    const seed = createSeedState();
+    const migrated = migrateState({
+      ...seed,
+      version: 5,
+      settings: { ...seed.settings, aiProvider: 'gemini', aiApiKey: '', aiConnected: false },
+    });
+    expect(migrated.settings.aiProvider).toBe('skyprep');
+    expect(migrated.settings.aiConnected).toBe(true);
   });
 
   it('migrates older settings without a background theme', () => {

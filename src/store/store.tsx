@@ -23,6 +23,7 @@ import {
   pushSubjects,
 } from '../lib/studySync';
 import { loadSession } from '../lib/skychat';
+import { SUPABASE_READY } from '../lib/supabase';
 
 export type Action =
   | { type: 'hydrate'; state: AppState }
@@ -392,6 +393,7 @@ export function migrateState(raw: AppState): AppState {
   const needsApplicationItems = (raw.version ?? 1) < 3;
   const needsBoardSubjects = (raw.version ?? 1) < 4;
   const needsVideoLibrary = (raw.version ?? 1) < 5;
+  const needsAiProxy = (raw.version ?? 1) < 6;
   const reordered = new Map<string, { previous: string[]; next: string[] }>();
   const questions = needsShuffle
     ? storedQuestions.map((question) => {
@@ -407,8 +409,9 @@ export function migrateState(raw: AppState): AppState {
     geminiConnected?: boolean;
     useGeminiForQuestions?: boolean;
   };
-  const provider = raw.settings?.aiProvider ?? 'gemini';
+  let provider = raw.settings?.aiProvider ?? 'gemini';
   const apiKey = raw.settings?.aiApiKey ?? legacy.geminiApiKey ?? '';
+  if (needsAiProxy && provider === 'gemini' && !apiKey.trim()) provider = 'skyprep';
   const rawModel = raw.settings?.aiModel ?? legacy.geminiModel ?? '';
   const providerDefault = defaultModelForProvider(provider);
   const model =
@@ -416,16 +419,20 @@ export function migrateState(raw: AppState): AppState {
       ? !rawModel || rawModel === 'gemini-2.5-flash'
         ? defaultModelForProvider('gemini')
         : rawModel
-      : rawModel || providerDefault;
+      : provider === 'skyprep'
+        ? rawModel || defaultModelForProvider('skyprep')
+        : rawModel || providerDefault;
   const storedModels = raw.settings?.aiModels ?? legacy.geminiModels ?? [];
   const models =
-    provider === 'gemini'
+    provider === 'gemini' || provider === 'skyprep'
       ? mergeGeminiModels(GEMINI_MODELS, storedModels)
       : storedModels.length
         ? storedModels
         : providerModels(provider);
   const baseUrl =
-    raw.settings?.aiBaseUrl ?? providerInfo(provider)?.defaultBaseUrl ?? seed.settings.aiBaseUrl;
+    provider === 'skyprep'
+      ? ''
+      : raw.settings?.aiBaseUrl ?? providerInfo(provider)?.defaultBaseUrl ?? seed.settings.aiBaseUrl;
 
   const attempts = (raw.attempts ?? []).map((attempt) => {
     if (!needsShuffle) return attempt;
@@ -492,7 +499,10 @@ export function migrateState(raw: AppState): AppState {
       aiModel: model,
       aiModels: models,
       aiBaseUrl: baseUrl,
-      aiConnected: raw.settings?.aiConnected ?? legacy.geminiConnected ?? Boolean(apiKey.trim()),
+      aiConnected:
+        provider === 'skyprep'
+          ? SUPABASE_READY
+          : raw.settings?.aiConnected ?? legacy.geminiConnected ?? Boolean(apiKey.trim()),
       useAiForQuestions:
         raw.settings?.useAiForQuestions ?? legacy.useGeminiForQuestions ?? true,
       messenger: {
@@ -500,7 +510,7 @@ export function migrateState(raw: AppState): AppState {
         ...legacyPrivate,
       },
     },
-    version: 5,
+    version: 6,
     subjects: [...rawSubjects, ...boardSubjects],
     sources: raw.sources ?? seed.sources,
     questions: [...questions, ...applicationQuestions],

@@ -1,5 +1,7 @@
 import type { AppState, Question, SourceDoc, Subject, VideoItem } from '../types';
+import { DEFAULT_GEMINI_MODEL, GEMINI_MODELS } from '../lib/ai';
 import { WEBLLM_MODELS } from '../lib/localAi';
+import { SUPABASE_READY } from '../lib/supabase';
 import { wordCount } from '../lib/text';
 import { randomizeChoices } from '../lib/utils';
 
@@ -597,7 +599,7 @@ export function createSeedState(): AppState {
     generatedCount: SEED_QUESTIONS.filter((q) => q.sourceId === s.id).length,
   }));
   return {
-    version: 5,
+    version: 6,
     profile: {
       name: '',
       examName: 'Psychology Board Exam & CHRA',
@@ -614,12 +616,12 @@ export function createSeedState(): AppState {
       background: 'clouds',
       defaultSecondsPerQuestion: 60,
       sound: false,
-      aiProvider: 'webllm',
+      aiProvider: SUPABASE_READY ? 'skyprep' : 'webllm',
       aiApiKey: '',
-      aiModel: WEBLLM_MODELS[0],
-      aiModels: [...WEBLLM_MODELS],
+      aiModel: SUPABASE_READY ? DEFAULT_GEMINI_MODEL : WEBLLM_MODELS[0],
+      aiModels: SUPABASE_READY ? [...GEMINI_MODELS] : [...WEBLLM_MODELS],
       aiBaseUrl: '',
-      aiConnected: false,
+      aiConnected: SUPABASE_READY,
       useAiForQuestions: true,
       messenger: {
         enabled: false,

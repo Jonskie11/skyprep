@@ -46,6 +46,7 @@ import {
   testAiConnection,
 } from '../lib/ai';
 import { setLocalAiProgressListener } from '../lib/localAi';
+import { SUPABASE_READY } from '../lib/supabase';
 import {
   BUILTIN_VOICES,
   DEFAULT_CLONE_URL,
@@ -212,7 +213,7 @@ export function Settings() {
         aiBaseUrl: info?.defaultBaseUrl ?? '',
         aiModel: info?.defaultModel || models[0] || '',
         aiModels: models,
-        aiConnected: false,
+        aiConnected: next === 'skyprep' ? SUPABASE_READY : false,
       },
     });
     setCustomModelMode(false);
@@ -654,7 +655,7 @@ export function Settings() {
               </div>
             )}
 
-            {!isWebllm && state.settings.aiProvider !== 'gemini' && (
+            {!isWebllm && state.settings.aiProvider !== 'gemini' && state.settings.aiProvider !== 'skyprep' && (
               <div className="field">
                 <label className="label" htmlFor="set-ai-base">Base URL</label>
                 <input
@@ -679,6 +680,15 @@ export function Settings() {
               </div>
             )}
 
+            {state.settings.aiProvider === 'skyprep' && (
+              <div className="banner" style={{ alignItems: 'flex-start' }}>
+                <Info size={16} />
+                <span className="flex-1">
+                  SkyPrep AI is built in. No API key is needed. It uses your signed-in SkyPrep account and the private
+                  proxy, so the Gemini key stays on the server.
+                </span>
+              </div>
+            )}
             {isWebllm && (
               <div className="banner" style={{ alignItems: 'flex-start' }}>
                 <Info size={16} />
