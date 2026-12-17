@@ -858,6 +858,7 @@ async function callSkyPrepAi(config: AiConfig, options: CallOptions): Promise<st
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData.session) throw new Error('Sign in again to use SkyPrep AI.');
   const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+    headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
     body: {
       model: cleanModel(config.model),
       system: options.system,
