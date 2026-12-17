@@ -1,4 +1,4 @@
-const CACHE = 'skyprep-shell-v52';
+const CACHE = 'skyprep-shell-v53';
 const SHELL = ['./manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 async function precache() {
