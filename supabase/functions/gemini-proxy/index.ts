@@ -299,7 +299,7 @@ async function callGemini(
   let lastError = 'Gemini did not return an answer.';
   // Search grounding is slow. Leave room to retry the same model without search before the function deadline.
   const requestBody = body.webSearch
-    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 120_000, 55_000) }
+    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 165_000, 75_000) }
     : body;
 
   const plainAnswer = async (model: string) => {

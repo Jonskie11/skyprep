@@ -1638,7 +1638,7 @@ async function callSkyPrepWebSearch(
       json: options.json,
       temperature: options.temperature,
       maxOutputTokens: options.maxOutputTokens,
-      timeoutMs: 120_000,
+      timeoutMs: 165_000,
       webSearch: true,
     },
   });
@@ -1684,7 +1684,7 @@ export async function generateQuestionsFromWebWithAi({
   if (!isAiConfigured(config)) throw new Error('Connect SkyPrep AI or Gemini in Settings first.');
   const target = Math.max(1, Math.min(50, Math.trunc(maxQuestions)));
   // Search-grounded batches are slower than plain generation; smaller batches keep each proxy call under its timeout.
-  const batchSize = Math.min(6, target);
+  const batchSize = Math.min(4, target);
   const all: GeneratedQuestion[] = [];
   const sources: WebSource[] = [];
   const seen = new Set<string>();
@@ -1738,7 +1738,7 @@ ${boardContext}` : ''}`;
         messages: [{ role: 'user', content: prompt }],
         json: false,
         temperature: 0.4,
-        maxOutputTokens: 8192,
+        maxOutputTokens: 4096,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
