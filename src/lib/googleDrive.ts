@@ -58,20 +58,6 @@ export function clearDriveConnection(): void {
   if (key) localStorage.removeItem(key);
 }
 
-export function saveDriveConnectionFromUrl(raw: string): DriveConnection | null {
-  try {
-    const url = new URL(raw);
-    const payload = url.searchParams.get('connection');
-    if (!payload) return null;
-    const connection = JSON.parse(payload) as DriveConnection;
-    if (!connection.accessToken || !connection.expiresAt) return null;
-    saveDriveConnection(connection);
-    return connection;
-  } catch {
-    return null;
-  }
-}
-
 function materialKey(): string {
   return ownerKey(MATERIALS_PREFIX);
 }

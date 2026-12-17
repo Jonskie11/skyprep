@@ -13,7 +13,6 @@ import { DriveOnboarding } from './components/DriveOnboarding';
 import { VoiceWarmup } from './components/VoiceWarmup';
 import { AuthScreen } from './pages/Auth';
 import { clearSession, consumeAuthReturn, fetchAccount, loadSession, restoreSupabaseSession, saveSession, type SkyAccount, type SkySession } from './lib/skychat';
-import { saveDriveConnectionFromUrl } from './lib/googleDrive';
 import { Onboarding } from './pages/Onboarding';
 import { Dashboard } from './pages/Dashboard';
 import { StudyHub } from './pages/StudyHub';
@@ -192,7 +191,6 @@ export default function App() {
     let listener: { remove: () => void } | undefined;
     const handleUrl = (raw: string) => {
       if (raw.startsWith('skyprep://drive-connected')) {
-        saveDriveConnectionFromUrl(raw);
         void Browser.close().catch(() => {});
         window.dispatchEvent(new Event('skyprep:drive-connected'));
         return;
