@@ -17,10 +17,10 @@ jobs:
           mkdir -p release-assets
           base="https://work-1-uzwhdndjlcgylrkl.prod-runtime.all-hands.dev/downloads"
           for file in \
-            SkyPrep-20261216b.apk \
-            SkyPrep-Desktop-win64-20261216b.zip \
-            SkyPrep-Desktop-win32-20261216b.zip \
-            SkyPrep-Web-20261216b.zip
+            SkyPrep-20261216c.apk \
+            SkyPrep-Desktop-win64-20261216c.zip \
+            SkyPrep-Desktop-win32-20261216c.zip \
+            SkyPrep-Web-20261216c.zip
           do
             curl -fL --retry 5 --retry-all-errors --retry-delay 5 \
               -o "release-assets/$file" "$base/$file"
@@ -29,8 +29,8 @@ jobs:
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.14.0
-          name: SkyPrep v1.14.0
+          tag_name: v1.14.1
+          name: SkyPrep v1.14.1
           body: SkyPrep board-exam companion, SkyChat, and desktop/Android builds.
           files: release-assets/*
           fail_on_unmatched_files: true
