@@ -109,7 +109,7 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 ### Shared SkyChat sign-in (2026-12-17)
 
 - SkyPrep and SkyChat use the same Supabase project but originally used different Supabase storage keys (`skyprep.supabase` vs `skychat.supabase`), so opening SkyChat in its own tab looked signed out. SkyChat now uses `skyprep.supabase`, and its `App.jsx` bootstraps from `skyprep.skychat.session` when opened directly. The iframe handoff also passes the refresh token.
-- If sign-in appears stale after a deploy, open `https://sky-prep.github.io/skyprep/?reset` once to unregister the service worker and clear caches, then sign in again. The shell cache is now `skyprep-shell-v56`.
+- If sign-in appears stale after a deploy, open `https://sky-prep.github.io/skyprep/?reset` once to unregister the service worker and clear caches, then sign in again. The shell cache is now `skyprep-shell-v57`.
 - A PWA installed to the home screen and a normal browser tab can have separate storage. Sign in inside the surface where SkyChat is opened, or use the SkyChat item inside SkyPrep.
 
 ### AI study buddy attachments (2026-12-17)
@@ -130,6 +130,11 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - Both the AI chat card and the SkyChat thread accept OS file drops. Keep the drag-depth ref so `dragleave` events from child elements do not hide the overlay early.
 - `PinLock` auto-starts biometric verification only when the embedded SkyChat is active. `embeddedActive` starts false inside an iframe so the hidden SkyChat preload does not trigger a fingerprint prompt at app launch; the PIN keypad stays available if biometrics are cancelled or unsupported.
 
+
+### v1.15.0 (2026-12-18)
+
+- Video review now generates from the transcript first instead of waiting on a separate on-screen quiz read. Question generation gets a longer timeout and output budget, and the AI parser accepts string answer indexes, object-shaped choices, alternate explanation fields, and JSON wrapped with a short preamble.
+- The mobile video library shows its empty state, keeps the library before the add form, and contains the subject filter row so it cannot widen the page.
 
 ### v1.14.9 (2026-12-18)
 

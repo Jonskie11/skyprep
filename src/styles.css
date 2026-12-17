@@ -2961,8 +2961,10 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
 [data-theme="dark"] .video-card { background: var(--surface-solid); }
 [data-theme="dark"] .icon-btn.active { background: #3a1622; border-color: #7f2a3b; color: #fb7185; }
 @media (max-width: 900px) {
-  .video-library-layout { grid-template-columns: 1fr; }
+  .video-library-layout { grid-template-columns: minmax(0, 1fr); }
+  .video-library-layout > * { min-width: 0; }
   .video-library-aside { position: static; }
-  .video-library-layout.video-empty-layout .video-library-aside { order: -1; }
-  .video-library-layout.video-empty-layout .video-empty-card { display: none; }
+  .filter-scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .filter-scroll::-webkit-scrollbar { display: none; }
+  .filter-scroll > .chip { flex: none; }
 }

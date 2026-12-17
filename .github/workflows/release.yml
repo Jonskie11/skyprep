@@ -21,19 +21,19 @@ jobs:
       - name: Verify release assets
         run: |
           set -euo pipefail
-          ls -lh downloads/SkyPrep-20261218b.apk
-          ls -lh downloads/SkyPrep-Web-20261218b.zip
+          ls -lh downloads/SkyPrep-20261218c.apk
+          ls -lh downloads/SkyPrep-Web-20261218c.zip
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.14.9
-          name: SkyPrep v1.14.9
+          tag_name: v1.15.0
+          name: SkyPrep v1.15.0
           body: |
-            SkyPrep v1.14.9 adds reliable chat attachment downloads, drag-and-drop files, automatic fingerprint unlock, a cleaner mobile video library, and lighter neural-voice preloading.
+            SkyPrep v1.15.0 fixes the custom question count field and makes video transcription more reliable. Video questions now use the Gemini model selected in Settings, retry when a model rejects video metadata, and fall back through the current model list.
 
             The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
           files: |
-            downloads/SkyPrep-20261218b.apk
-            downloads/SkyPrep-Web-20261218b.zip
+            downloads/SkyPrep-20261218c.apk
+            downloads/SkyPrep-Web-20261218c.zip
           fail_on_unmatched_files: true

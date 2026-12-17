@@ -1283,16 +1283,39 @@ function answerIndex(answer: unknown, choices: string[]): number {
   if (typeof answer === 'number' && Number.isFinite(answer)) {
     return Math.trunc(answer);
   }
+  if (typeof answer === 'boolean') {
+    const target = answer ? /^true$/i : /^false$/i;
+    return choices.findIndex((choice) => target.test(choice.trim()));
+  }
   const raw = String(answer ?? '').trim();
   if (!raw) return -1;
+  if (/^[+-]?\d+$/.test(raw)) return Number(raw);
   const upper = raw.toUpperCase();
-  if (/^[A-H]$/.test(upper)) return upper.charCodeAt(0) - 65;
+  const optionLetter = upper.match(/^(?:OPTION|CHOICE|ANSWER)?\s*([A-H])(?:[.)\-:]|\s|$)/)?.[1];
+  if (optionLetter) return optionLetter.charCodeAt(0) - 65;
   if (/^(TRUE|T)$/i.test(raw)) return choices.findIndex((choice) => /^true$/i.test(choice.trim()));
   if (/^(FALSE|F)$/i.test(raw)) return choices.findIndex((choice) => /^false$/i.test(choice.trim()));
   const normalize = (value: string) =>
     value.trim().toLowerCase().replace(/\s+/g, ' ').replace(/[.!?]+$/, '');
   const wanted = normalize(raw);
   return choices.findIndex((choice) => normalize(choice) === wanted);
+}
+
+function choiceValues(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((choice) => tidyAiText(String(choice)));
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([, choice]) => {
+        if (typeof choice === 'string') return tidyAiText(choice);
+        if (choice && typeof choice === 'object') {
+          const record = choice as Record<string, unknown>;
+          return tidyAiText(String(record.text ?? record.label ?? record.value ?? ''));
+        }
+        return tidyAiText(String(choice ?? ''));
+      });
+  }
+  return [];
 }
 
 const BANNED_CHOICE = /^(all|none)\s+of\s+the\s+above[.!]?$/i;
@@ -1304,17 +1327,15 @@ function choiceKey(value: string): string {
 function normalizeAiQuestion(raw: unknown, provider: AiProvider, preserveOrder = false): GeneratedQuestion | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Record<string, unknown>;
-  const stem = tidyAiText(String(item.stem ?? item.question ?? item.prompt ?? ''))
+  const stem = tidyAiText(String(item.stem ?? item.question ?? item.question_text ?? item.prompt ?? ''))
     .replace(/^\s*\d+[.)]\s*/, '')
     .trim();
-  const rawChoices = Array.isArray(item.choices)
-    ? item.choices
-    : Array.isArray(item.options)
-      ? item.options
-      : [];
-  let choices = rawChoices
-    .map((choice) => tidyAiText(String(choice)).replace(/\s+/g, ' ').trim())
+  let choices = choiceValues(item.choices ?? item.options ?? item.answers)
+    .map((choice) => choice.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
+  if (choices.length && choices.every((choice) => /^[A-Ha-h][.)]\s+/.test(choice))) {
+    choices = choices.map((choice) => choice.replace(/^[A-Ha-h][.)]\s+/, ''));
+  }
 
   const declaredType = String(item.type ?? '').toLowerCase();
   const trueFalse =
@@ -1329,14 +1350,19 @@ function normalizeAiQuestion(raw: unknown, provider: AiProvider, preserveOrder =
 
   // Reject fragments, unfinished stems, and option sets that are effectively duplicates.
   if (stem.length < 14 || stem.length > 420) return null;
-  if (!/[?:.!]["”']?$/.test(stem)) return null;
+  if (!/[?:.!]["”')\]]?$/.test(stem)) return null;
   if (choices.some((choice) => choice.length < 1 || choice.length > 180)) return null;
   const keys = new Set(choices.map(choiceKey));
   if (keys.size !== choices.length) return null;
 
-  const answer = answerIndex(item.answer ?? item.correct, choices);
+  const answer = answerIndex(
+    item.answer ?? item.correct ?? item.correct_answer ?? item.correctOption,
+    choices
+  );
   if (answer < 0 || answer >= choices.length) return null;
-  const explanation = tidyAiText(String(item.explanation ?? item.rationale ?? ''));
+  const explanation = tidyAiText(
+    String(item.explanation ?? item.rationale ?? item.reason ?? item.why ?? '')
+  );
   if (explanation.length < 20) return null;
 
   const randomized = preserveOrder ? { choices, answer } : randomizeChoices(choices, answer);
@@ -1371,17 +1397,32 @@ function parseAiQuestions(text: string, provider: AiProvider, preserveOrder = fa
     .replace(/```\s*$/i, '')
     .trim();
   let parsed: unknown;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    const start = cleaned.indexOf('[');
-    const end = cleaned.lastIndexOf(']');
-    if (start < 0 || end <= start) throw new Error('The AI did not return readable question JSON.');
-    parsed = JSON.parse(cleaned.slice(start, end + 1));
+  const candidates = [cleaned];
+  const arrayStart = cleaned.indexOf('[');
+  const arrayEnd = cleaned.lastIndexOf(']');
+  if (arrayStart >= 0 && arrayEnd > arrayStart) candidates.push(cleaned.slice(arrayStart, arrayEnd + 1));
+  const objectStart = cleaned.indexOf('{');
+  const objectEnd = cleaned.lastIndexOf('}');
+  if (objectStart >= 0 && objectEnd > objectStart) candidates.push(cleaned.slice(objectStart, objectEnd + 1));
+  for (const candidate of candidates) {
+    try {
+      parsed = JSON.parse(candidate);
+      break;
+    } catch {
+      // Try the next boundary; models sometimes add a short preamble after valid JSON.
+    }
   }
+  if (parsed === undefined) throw new Error('The AI did not return readable question JSON.');
+  const record = parsed as { questions?: unknown; items?: unknown };
   const list = Array.isArray(parsed)
     ? parsed
-    : (parsed as { questions?: unknown }).questions;
+    : Array.isArray(record?.questions)
+      ? record.questions
+      : Array.isArray(record?.items)
+        ? record.items
+        : parsed && typeof parsed === 'object' && 'stem' in (parsed as Record<string, unknown>)
+          ? [parsed]
+          : undefined;
   if (!Array.isArray(list)) throw new Error('The AI did not return a question list.');
   return list
     .map((item) => normalizeAiQuestion(item, provider, preserveOrder))
@@ -1501,6 +1542,7 @@ ${boardContext ? `\nOfficial board coverage and item-writing guidance:\n${boardC
       json: true,
       temperature: 0.5,
       maxOutputTokens: 8192,
+      timeoutMs: 240_000,
     });
     for (const question of parseAiQuestions(raw, config.provider)) {
       const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1827,7 +1869,8 @@ ${chunk}`;
         messages: [{ role: 'user', content: prompt }],
         json: true,
         temperature: 0.45,
-        maxOutputTokens: 6144,
+        maxOutputTokens: 8192,
+        timeoutMs: 240_000,
       });
       let added = 0;
       for (const question of parseAiQuestions(raw, config.provider, extractQuestions)) {

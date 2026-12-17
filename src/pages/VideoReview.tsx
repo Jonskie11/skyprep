@@ -5,7 +5,6 @@ import { useApp } from '../store/store';
 import { useToast, SectionHead } from '../components/ui';
 import {
   extractQuestionsFromTranscript,
-  extractQuizFromVideoWithAi,
   generateQuestionsWithAi,
   isAiConfigured,
   transcribeYouTubeWithAi,
@@ -241,23 +240,10 @@ export function VideoReview() {
     try {
       let generated =
         questionMode === 'copy' ? extractQuestionsFromTranscript(transcript, count) : [];
-      if (questionMode === 'copy' && generated.length < Math.min(count, 3)) {
-        setStep('The captions do not include the choices. Reading the quiz from the video…');
-        try {
-          generated = await extractQuizFromVideoWithAi({
-            config,
-            url,
-            subject: subject.name,
-            maxQuestions: count,
-          });
-        } catch {
-          generated = [];
-        }
-      }
       if (!generated.length) {
         setStep(
           questionMode === 'copy'
-            ? `Could not read the choices from the video. Writing ${count} questions from the transcript…`
+            ? `The transcript is a lecture, not a ready-made quiz. Writing ${count} board-style questions from it…`
             : `Writing ${count} fresh board-style questions from the video transcript…`
         );
         try {

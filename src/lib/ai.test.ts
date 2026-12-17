@@ -78,6 +78,80 @@ describe('AI provider', () => {
     expect(questions[0].tags).toContain('gemini');
   });
 
+  it('accepts object options, string answer indexes, and reason explanations', async () => {
+    const payload = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  questions: [
+                    {
+                      type: 'mcq',
+                      stem: 'Which defense mechanism redirects unacceptable impulses into acceptable behavior?',
+                      options: {
+                        A: 'A. Sublimation',
+                        B: 'B. Projection',
+                        C: 'C. Denial',
+                        D: 'D. Regression',
+                      },
+                      answer: '0',
+                      reason: 'Sublimation channels unacceptable impulses into socially acceptable activities.',
+                    },
+                  ],
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => payload }));
+
+    const questions = await generateQuestionsWithAi({
+      config: { provider: 'gemini', apiKey: 'test-key', model: 'gemini-3.8-flash' },
+      text: 'Psychology reading material about defense mechanisms and therapy. '.repeat(10),
+      title: 'Chapter 1',
+      subject: 'Psychology',
+      maxQuestions: 1,
+    });
+
+    expect(questions).toHaveLength(1);
+    expect(questions[0].choices[questions[0].answer]).toBe('Sublimation');
+  });
+
+  it('recovers a question from a JSON object with a short preamble', async () => {
+    const question = {
+      type: 'mcq',
+      stem: 'Which theorist is most associated with the collective unconscious?',
+      choices: ['Carl Jung', 'Sigmund Freud', 'B. F. Skinner', 'Alfred Adler'],
+      answer: 'A',
+      explanation: 'Jung developed analytical psychology and the collective unconscious.',
+    };
+    const payload = {
+      candidates: [
+        {
+          content: {
+            parts: [{ text: `Here is the question JSON:\n${JSON.stringify({ questions: [question] })}\nUse it carefully.` }],
+          },
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => payload }));
+
+    const questions = await generateQuestionsWithAi({
+      config: { provider: 'gemini', apiKey: 'test-key', model: 'gemini-3.8-flash' },
+      text: 'Psychology reading material about personality theories. '.repeat(10),
+      title: 'Chapter 1',
+      subject: 'Psychology',
+      maxQuestions: 1,
+    });
+
+    expect(questions).toHaveLength(1);
+    expect(questions[0].choices[questions[0].answer]).toBe('Carl Jung');
+  });
+
   it('writes a full question set from a subject and topic', async () => {
     const payload = {
       candidates: [

@@ -242,11 +242,15 @@ export function VideoLibrary() {
           ) : (
             <div className="card card-pad video-empty-card">
               <EmptyState
-                title="No video selected"
-                text="Add a YouTube review or lecture link, then it will play here."
+                title={videos.length ? 'No video selected' : 'No videos yet'}
+                text={
+                  videos.length
+                    ? 'Choose a saved video above, or add a new YouTube review or lecture.'
+                    : 'Save a YouTube review lecture, discussion, or quick explainer. It will play here, and you can turn its transcript into board questions.'
+                }
                 action={
                   <button type="button" className="btn btn-primary" onClick={focusVideoForm}>
-                    <Plus /> Add a video
+                    <Plus /> {videos.length ? 'Add another video' : 'Add your first video'}
                   </button>
                 }
               />
@@ -390,7 +394,7 @@ export function VideoLibrary() {
             <span className="tiny muted">Only the link and your notes are stored on this device. Videos stream from YouTube.</span>
           </div>
 
-          <div className="card card-pad stack stack-2">
+          <div className="card card-pad stack stack-2 video-tips-card">
             <div className="card-title">Study with videos</div>
             <ul className="stack stack-2 small muted" style={{ lineHeight: 1.55 }}>
               <li>Watch a review lecture and write notes in the panel.</li>
