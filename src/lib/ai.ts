@@ -866,6 +866,24 @@ async function proxyErrorDetail(error: unknown): Promise<string> {
   }
 }
 
+async function callSkyPrepCaptions(url: string): Promise<string> {
+  const supabase = getSupabase();
+  if (!supabase) return '';
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData.session) return '';
+  const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+    headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
+    body: { transcriptOnly: true, videoUrl: url },
+  });
+  if (error) {
+    const detail = await proxyErrorDetail(error);
+    if (/no captions/i.test(detail)) return '';
+    throw new Error(detail || error.message || 'Could not read the video captions.');
+  }
+  const result = data as { text?: string } | null;
+  return result?.text?.trim() ?? '';
+}
+
 async function callSkyPrepAi(config: AiConfig, options: CallOptions): Promise<string> {
   const supabase = getSupabase();
   if (!supabase) throw new Error('SkyPrep AI needs the Supabase build. Use another provider in Settings.');
@@ -930,22 +948,35 @@ export async function transcribeYouTubeWithAi({
   const videoId = youtubeVideoId(url);
   if (!videoId) throw new Error('Paste a valid YouTube video link.');
   const canonical = `https://www.youtube.com/watch?v=${videoId}`;
+  if (config.provider === 'skyprep') {
+    try {
+      const captions = await callSkyPrepCaptions(canonical);
+      if (captions) {
+        return captions
+          .replace(/\s+(Question\s+\d+[.:])/gi, '\n\n$1')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+      }
+    } catch {
+      // Fall back to Gemini watching the video when captions are unavailable.
+    }
+  }
   const raw = await callAi(config, {
     system: 'You are a careful lecture transcriber and study assistant.',
     messages: [
       {
         role: 'user',
         content:
-          'Watch this YouTube review or discussion video and produce a detailed transcript of the spoken content. ' +
+          'Watch this YouTube review or discussion video and produce detailed study notes from the spoken content. ' +
           'Preserve definitions, names, theories, examples, numbers, and distinctions that a board exam could test. ' +
-          'Use clear section headings and timestamps when possible. If the video has no spoken content, say so. ' +
-          'Return only the transcript or structured notes, with no preamble.',
+          'Use clear section headings and timestamps when possible. Keep it complete but concise; aim for under 4,000 words. ' +
+          'If the video has no spoken content, say so. Return only the notes, with no preamble.',
       },
     ],
     videoUrl: canonical,
     temperature: 0.1,
-    maxOutputTokens: 32768,
-    timeoutMs: 300_000,
+    maxOutputTokens: 6144,
+    timeoutMs: 140_000,
   });
   const transcript = raw.trim();
   if (!transcript) throw new Error('Gemini returned an empty transcript for this video.');

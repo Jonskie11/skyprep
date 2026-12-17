@@ -133,7 +133,7 @@ export function VideoReview() {
     }
     setBusy('transcribe');
     setError('');
-    setStep('SkyPrep AI is watching the video and writing a study transcript…');
+    setStep('SkyPrep AI is reading the video and writing a study transcript…');
     try {
       const text = await transcribeYouTubeWithAi({ config, url });
       setTranscript(text);
