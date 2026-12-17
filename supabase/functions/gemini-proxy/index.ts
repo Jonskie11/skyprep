@@ -283,7 +283,7 @@ async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: stri
       ...discoveredFlash,
       ...FALLBACK_MODELS,
     ].filter(Boolean)),
-  ].slice(0, 8);
+  ].slice(0, 20);
   let lastError = 'Gemini did not return an answer.';
 
   for (const model of candidates) {
