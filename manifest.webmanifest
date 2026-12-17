@@ -1,0 +1,15 @@
+{
+  "name": "SkyPrep · Board Exam Companion",
+  "short_name": "SkyPrep",
+  "description": "A calm, offline-first board exam reviewer with practice, timed exams, progress tracking, and daily encouragement.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e0f2fe",
+  "theme_color": "#0ea5e9",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
