@@ -313,6 +313,60 @@ describe('AI provider', () => {
     ).toBe(true);
   });
 
+  it('falls back to fresh AI questions when the web-search request times out', async () => {
+    const payload = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify([
+                  {
+                    type: 'mcq',
+                    stem: 'Which theory focuses on observable behavior and reinforcement?',
+                    choices: ['Behaviorism', 'Psychoanalysis', 'Humanistic psychology', 'Gestalt psychology'],
+                    answer: 0,
+                    explanation: 'Behaviorism studies observable behavior and how reinforcement shapes it.',
+                    difficulty: 'easy',
+                  },
+                ]),
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/models?')) {
+        return { ok: true, status: 200, json: async () => ({ models: [] }) };
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { tools?: unknown[] };
+      if (body.tools?.length) {
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      }
+      return { ok: true, status: 200, json: async () => payload };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await generateQuestionsFromWebWithAi({
+      config: { provider: 'gemini', apiKey: 'test-key', model: 'gemini-3.8-flash' },
+      subject: 'Theories of Personality',
+      maxQuestions: 1,
+    });
+
+    expect(result.questions).toHaveLength(1);
+    expect(result.fallback).toContain('took too long');
+    expect(
+      fetchMock.mock.calls.some(([, init]) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          contents?: Array<{ parts?: Array<{ text?: string }> }>;
+        };
+        const prompt = (body.contents?.[0]?.parts ?? []).map((part) => part.text ?? '').join('');
+        return /fresh, exam-quality questions/.test(prompt);
+      })
+    ).toBe(true);
+  });
+
   it('rewrites a single weak question with AI', async () => {
     const payload = {
       candidates: [

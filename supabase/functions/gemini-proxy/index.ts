@@ -389,10 +389,28 @@ Deno.serve(async (request) => {
   } catch (error) {
     const message = error instanceof Error ? error.message : 'SkyPrep AI failed.';
     if (/abort|timed out|timeout/i.test(message)) {
+      if (body.videoUrl || body.videoFps) {
+        return response(
+          {
+            error: 'Video analysis took too long. Try a shorter video, or paste the transcript below and generate from it.',
+            code: 'VIDEO_TIMEOUT',
+          },
+          504
+        );
+      }
+      if (body.webSearch) {
+        return response(
+          {
+            error: 'Online search took too long. Try fewer questions, a more specific topic, or a faster AI model.',
+            code: 'WEB_SEARCH_TIMEOUT',
+          },
+          504
+        );
+      }
       return response(
         {
-          error: 'Video analysis took too long. Try a shorter video, or paste the transcript below and generate from it.',
-          code: 'VIDEO_TIMEOUT',
+          error: 'SkyPrep AI took too long to answer. Try fewer questions or a faster AI model.',
+          code: 'AI_TIMEOUT',
         },
         504
       );

@@ -1602,6 +1602,10 @@ function isQuotaError(message: string): boolean {
   return /\b429\b|quota|rate.?limit|resource.?exhausted|exceeded your current quota/i.test(message);
 }
 
+function isTimeoutError(message: string): boolean {
+  return /\b504\b|abort|timed out|timeout|took too long|respond in time|video_timeout/i.test(message);
+}
+
 async function callSkyPrepWebSearch(config: AiConfig, options: CallOptions): Promise<{ text: string; sources: WebSource[] }> {
   const supabase = getSupabase();
   if (!supabase) throw new Error('Online board search needs the SkyPrep AI build.');
@@ -1660,7 +1664,8 @@ export async function generateQuestionsFromWebWithAi({
 }): Promise<WebQuestionResult> {
   if (!isAiConfigured(config)) throw new Error('Connect SkyPrep AI or Gemini in Settings first.');
   const target = Math.max(1, Math.min(50, Math.trunc(maxQuestions)));
-  const batchSize = Math.min(10, target);
+  // Search-grounded batches are slower than plain generation; smaller batches keep each proxy call under its timeout.
+  const batchSize = Math.min(6, target);
   const all: GeneratedQuestion[] = [];
   const sources: WebSource[] = [];
   const seen = new Set<string>();
@@ -1707,7 +1712,8 @@ ${boardContext}` : ''}`;
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (!fallbackUsed && isQuotaError(message)) {
+      const timedOut = isTimeoutError(message) && !isQuotaError(message);
+      if (!fallbackUsed && (isQuotaError(message) || timedOut)) {
         fallbackUsed = true;
         const remaining = Math.max(1, target - all.length);
         let fresh: GeneratedQuestion[];
@@ -1727,6 +1733,11 @@ ${boardContext}` : ''}`;
               'Online search and the backup model are both out of quota. Wait a minute, or add your own Gemini API key in Settings.'
             );
           }
+          if (isTimeoutError(detail)) {
+            throw new Error(
+              'Online search and the backup model both took too long. Try fewer questions, a more specific topic, or a faster AI model.'
+            );
+          }
           throw fallbackError;
         }
         for (const question of fresh) {
@@ -1739,7 +1750,9 @@ ${boardContext}` : ''}`;
         return {
           questions: all.slice(0, target),
           sources,
-          fallback: 'Web search is out of quota, so SkyPrep wrote fresh board-style questions without online sources.',
+          fallback: timedOut
+            ? 'Online search took too long, so SkyPrep wrote fresh board-style questions without online sources.'
+            : 'Web search is out of quota, so SkyPrep wrote fresh board-style questions without online sources.',
         };
       }
       throw error;
