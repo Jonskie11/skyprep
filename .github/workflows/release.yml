@@ -1,0 +1,39 @@
+name: Publish SkyPrep downloads
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
+      - downloads/SkyPrep-*.apk
+      - downloads/SkyPrep-Web-*.zip
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify release assets
+        run: |
+          set -euo pipefail
+          ls -lh downloads/SkyPrep-20261218c.apk
+          ls -lh downloads/SkyPrep-Web-20261218c.zip
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.15.0
+          name: SkyPrep v1.15.0
+          body: |
+            SkyPrep v1.15.0 fixes the custom question count field and makes video transcription more reliable. Video questions now use the Gemini model selected in Settings, retry when a model rejects video metadata, and fall back through the current model list.
+
+            The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
+          files: |
+            downloads/SkyPrep-20261218c.apk
+            downloads/SkyPrep-Web-20261218c.zip
+          fail_on_unmatched_files: true
