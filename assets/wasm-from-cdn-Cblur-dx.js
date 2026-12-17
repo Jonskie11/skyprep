@@ -1,1 +1,0 @@
-var a={default:"https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/wasm/wllama.wasm"},m={wasm:"https://cdn.jsdelivr.net/npm/@wllama/wllama-compat@4.0.0/wasm/wllama.wasm"},l=a;export{m as WasmCompatFromCDN,l as default};
