@@ -1584,23 +1584,36 @@ export async function generateQuestionsWithAi({
 }): Promise<GeneratedQuestion[]> {
   const chunks = chunkText(text);
   if (!chunks.length) throw new Error('There is not enough readable text to send to the AI.');
-  const perChunk = Math.max(3, Math.ceil(maxQuestions / chunks.length));
+  const batchSize = 12;
+  const perChunk = Math.max(batchSize, Math.ceil(maxQuestions / chunks.length));
   const all: GeneratedQuestion[] = [];
   const seen = new Set<string>();
 
   for (const chunk of chunks) {
-    const stepTwo = extractQuestions
-      ? `STEP 2 — COPY THE QUESTIONS FROM THE VIDEO
-The transcript is usually a review video that already contains a quiz. Copy up to ${perChunk} questions exactly
+    let chunkAdded = 0;
+    let attempts = 0;
+    const maxAttempts = Math.ceil(perChunk / batchSize) + 3;
+
+    while (chunkAdded < perChunk && all.length < maxQuestions && attempts < maxAttempts) {
+      attempts += 1;
+      const want = Math.min(batchSize, perChunk - chunkAdded, maxQuestions - all.length);
+      const already = all
+        .slice(-24)
+        .map((question) => `- ${question.stem}`)
+        .join('\n');
+      const stepTwo = extractQuestions
+        ? `STEP 2 — COPY THE QUESTIONS FROM THE VIDEO
+The transcript is usually a review video that already contains a quiz. Copy up to ${want} questions exactly
 as they appear in the transcript, in their original order.
+- Start with the next explicit question after the items already copied below.
 - Preserve the exact question stems and answer choices. Clean only obvious speech-to-text errors.
 - If the video states the answer ("The answer is B" or "Answer: trephination"), map it to the correct zero-based index.
 - Preserve the video's explanation for the answer. If the video gives no explanation, add a short accurate one.
 - Do not invent extra questions or extra choices. If there are fewer explicit questions than requested, return only
   the questions that are actually in the video.
 - If the transcript contains no explicit quiz questions, write fresh questions from the lecture content instead.`
-      : `STEP 2 — WRITE FRESH QUESTIONS
-Create up to ${perChunk} board-style questions from that analysis. ${difficulty === 'mixed' ? 'Mix easy, medium, and hard items.' : `Make every item ${difficulty}.`}
+        : `STEP 2 — WRITE FRESH QUESTIONS
+Create up to ${want} board-style questions from that analysis. ${difficulty === 'mixed' ? 'Mix easy, medium, and hard items.' : `Make every item ${difficulty}.`}
 - multiple-choice questions with exactly 4 plausible options, including application or scenario questions
 - true/false questions where the statement is clearly true or false according to the material
 
@@ -1610,7 +1623,8 @@ ${boardContext ? `\nBoard coverage to prioritize:\n${boardContext}\n` : ''}
 
 At least one third of the questions should be application or scenario questions: set "type": "application" and
 ask the student to use the lesson in a new situation, not just recall a definition.`;
-    const prompt = `You are an expert item writer and content analyst for a Psychology board exam and CHRA certification.
+
+      const prompt = `You are an expert item writer and content analyst for a Psychology board exam and CHRA certification.
 Use ONLY the reading material below. Do not invent facts that are not supported by it.
 
 STEP 1 — EXTRACT AND ANALYZE
@@ -1621,6 +1635,7 @@ Before writing anything, analyze the material:
 
 ${stepTwo}
 
+${already ? `ALREADY ${extractQuestions ? 'COPIED' : 'WRITTEN'} — do not repeat these:\n${already}\n` : ''}
 QUALITY CHECK BEFORE RETURNING
 Re-read every item and delete it if any of these are true:
 - the stem is incomplete, vague, or could have more than one correct answer
@@ -1642,18 +1657,23 @@ Source title: ${title}
 
 READING MATERIAL
 ${chunk}`;
-    const raw = await callAi(config, {
-      messages: [{ role: 'user', content: prompt }],
-      json: true,
-      temperature: 0.45,
-      maxOutputTokens: 8192,
-    });
-    for (const question of parseAiQuestions(raw, config.provider)) {
-      const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      all.push(question);
-      if (all.length >= maxQuestions) break;
+      const raw = await callAi(config, {
+        messages: [{ role: 'user', content: prompt }],
+        json: true,
+        temperature: 0.45,
+        maxOutputTokens: 6144,
+      });
+      let added = 0;
+      for (const question of parseAiQuestions(raw, config.provider)) {
+        const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        all.push(question);
+        chunkAdded += 1;
+        added += 1;
+        if (chunkAdded >= perChunk || all.length >= maxQuestions) break;
+      }
+      if (!added) break;
     }
     if (all.length >= maxQuestions) break;
   }
