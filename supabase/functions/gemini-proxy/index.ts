@@ -272,7 +272,10 @@ async function generate(model: string, apiKey: string, body: ProxyBody, useThink
   }
 }
 
-async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: string; model: string; sources: WebSource[] }> {
+async function callGemini(
+  apiKey: string,
+  body: ProxyBody
+): Promise<{ text: string; model: string; sources: WebSource[]; fallback?: string }> {
   const selected = String(body.model ?? '').replace(/^models\//, '').trim();
   const discovered = await availableModels(apiKey);
   const selectedAvailable = !discovered.length || discovered.includes(selected);
@@ -285,28 +288,73 @@ async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: stri
     ].filter(Boolean)),
   ].slice(0, 20);
   let lastError = 'Gemini did not return an answer.';
+  // Search grounding is slow. Leave room to retry the same model without search before the function deadline.
+  const requestBody = body.webSearch
+    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 120_000, 55_000) }
+    : body;
+
+  const plainAnswer = async (model: string) => {
+    try {
+      const plain = await generate(model, apiKey, { ...requestBody, webSearch: false }, true);
+      if (!plain.ok) return null;
+      const plainText = textFrom(await plain.json());
+      return plainText || null;
+    } catch {
+      return null;
+    }
+  };
 
   for (const model of candidates) {
-    let upstream = await generate(model, apiKey, body, true);
+    let upstream: Response;
+    try {
+      upstream = await generate(model, apiKey, requestBody, true);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      lastError = `Gemini ${model} failed${detail ? `: ${detail}` : ''}`;
+      if (body.webSearch && /abort|timed out|timeout/i.test(detail)) {
+        const text = await plainAnswer(model);
+        if (text) {
+          return {
+            text,
+            model,
+            sources: [],
+            fallback: 'Online search timed out, so SkyPrep wrote fresh questions without online sources.',
+          };
+        }
+      }
+      continue;
+    }
     if (upstream.status === 400 && body.videoFps) {
       // Older models reject videoMetadata; retry without the frame-rate hint.
-      upstream = await generate(model, apiKey, { ...body, videoFps: undefined }, true);
+      upstream = await generate(model, apiKey, { ...requestBody, videoFps: undefined }, true);
     }
     if (upstream.status === 400 && body.webSearch) {
       // Some models reject Google Search tools; still return a useful answer without them.
-      upstream = await generate(model, apiKey, { ...body, webSearch: false }, true);
+      const text = await plainAnswer(model);
+      if (text) {
+        return {
+          text,
+          model,
+          sources: [],
+          fallback: 'This model could not use online search, so SkyPrep wrote fresh questions without sources.',
+        };
+      }
+      upstream = await generate(model, apiKey, { ...requestBody, webSearch: false }, true);
     }
     if (upstream.status === 400) {
       // Some aliases reject thinkingConfig even though they accept generateContent.
-      upstream = await generate(model, apiKey, body, false);
+      upstream = await generate(model, apiKey, requestBody, false);
     }
     if (!upstream.ok) {
       if (upstream.status === 429 && body.webSearch) {
-        const plain = await generate(model, apiKey, { ...body, webSearch: false }, true);
-        if (plain.ok) {
-          const plainData = await plain.json();
-          const plainText = textFrom(plainData);
-          if (plainText) return { text: plainText, model, sources: [] };
+        const text = await plainAnswer(model);
+        if (text) {
+          return {
+            text,
+            model,
+            sources: [],
+            fallback: 'Online search is out of quota, so SkyPrep wrote fresh questions without online sources.',
+          };
         }
       }
       let detail = '';

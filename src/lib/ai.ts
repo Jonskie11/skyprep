@@ -1606,7 +1606,10 @@ function isTimeoutError(message: string): boolean {
   return /\b504\b|abort|timed out|timeout|took too long|respond in time|video_timeout/i.test(message);
 }
 
-async function callSkyPrepWebSearch(config: AiConfig, options: CallOptions): Promise<{ text: string; sources: WebSource[] }> {
+async function callSkyPrepWebSearch(
+  config: AiConfig,
+  options: CallOptions
+): Promise<{ text: string; sources: WebSource[]; fallback?: string }> {
   const supabase = getSupabase();
   if (!supabase) throw new Error('Online board search needs the SkyPrep AI build.');
   const { data: sessionData } = await supabase.auth.getSession();
@@ -1631,14 +1634,18 @@ async function callSkyPrepWebSearch(config: AiConfig, options: CallOptions): Pro
     const detail = await proxyErrorDetail(error);
     throw new Error(detail || error.message || 'SkyPrep AI could not search for board questions.');
   }
-  const result = data as { text?: string; sources?: WebSource[] } | null;
-  return { text: result?.text ?? '', sources: Array.isArray(result?.sources) ? result.sources : [] };
+  const result = data as { text?: string; sources?: WebSource[]; fallback?: string } | null;
+  return {
+    text: result?.text ?? '',
+    sources: Array.isArray(result?.sources) ? result.sources : [],
+    ...(result?.fallback ? { fallback: result.fallback } : {}),
+  };
 }
 
 async function callAiWithWebSources(
   config: AiConfig,
   options: CallOptions
-): Promise<{ text: string; sources: WebSource[] }> {
+): Promise<{ text: string; sources: WebSource[]; fallback?: string }> {
   if (config.provider === 'skyprep') return callSkyPrepWebSearch(config, options);
   if (config.provider === 'gemini') {
     const text = await callGemini(config, { ...options, webSearch: true });
@@ -1671,6 +1678,17 @@ export async function generateQuestionsFromWebWithAi({
   const seen = new Set<string>();
   let attempts = 0;
   let fallbackUsed = false;
+  let serverFallback = '';
+
+  const addQuestions = (items: GeneratedQuestion[]) => {
+    for (const question of items) {
+      const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      all.push(question);
+      if (all.length >= target) break;
+    }
+  };
 
   while (all.length < target && attempts < 6) {
     attempts += 1;
@@ -1702,7 +1720,7 @@ ${topic ? `Topic: ${topic}` : 'Cover the major areas of the subject.'}
 ${boardContext ? `
 Official board coverage and item-writing guidance:
 ${boardContext}` : ''}`;
-    let result: { text: string; sources: WebSource[] };
+    let result: { text: string; sources: WebSource[]; fallback?: string };
     try {
       result = await callAiWithWebSources(config, {
         messages: [{ role: 'user', content: prompt }],
@@ -1740,13 +1758,7 @@ ${boardContext}` : ''}`;
           }
           throw fallbackError;
         }
-        for (const question of fresh) {
-          const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
-          if (!key || seen.has(key)) continue;
-          seen.add(key);
-          all.push(question);
-          if (all.length >= target) break;
-        }
+        addQuestions(fresh);
         return {
           questions: all.slice(0, target),
           sources,
@@ -1761,20 +1773,34 @@ ${boardContext}` : ''}`;
       if (!source.uri || sources.some((item) => item.uri === source.uri)) continue;
       sources.push(source);
     }
-    for (const question of parseAiQuestions(result.text, config.provider)) {
-      const key = question.stem.toLowerCase().replace(/\s+/g, ' ').trim();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      all.push(question);
-      if (all.length >= target) break;
+    if (result.fallback) serverFallback = result.fallback;
+    addQuestions(parseAiQuestions(result.text, config.provider));
+
+    if (serverFallback && all.length < target) {
+      const remaining = target - all.length;
+      const fresh = await generateQuestionsForSubjectWithAi({
+        config,
+        subject,
+        topic,
+        maxQuestions: remaining,
+        difficulty,
+        boardContext,
+      });
+      addQuestions(fresh);
+      return { questions: all.slice(0, target), sources, fallback: serverFallback };
     }
+
     if (all.length < target && all.length === 0 && attempts >= 2) {
       throw new Error('The AI could not find usable previous board questions. Try a broader subject or topic.');
     }
   }
 
   if (!all.length) throw new Error('The AI did not return any complete, usable questions from the web search.');
-  return { questions: all.slice(0, target), sources: sources.slice(0, 12) };
+  return {
+    questions: all.slice(0, target),
+    sources: sources.slice(0, 12),
+    ...(serverFallback ? { fallback: serverFallback } : {}),
+  };
 }
 
 function transcriptChoiceLabels(segment: string): RegExpMatchArray[] {
