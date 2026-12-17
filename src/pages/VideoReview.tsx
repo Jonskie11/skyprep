@@ -109,7 +109,7 @@ export function VideoReview() {
     });
   }, [url, transcript, busy, error]);
 
-  const transcribe = async () => {
+  const transcribe = async (resume = false) => {
     if (!videoId) {
       setError('Paste a valid YouTube link first.');
       return;
@@ -118,7 +118,7 @@ export function VideoReview() {
       setError('Connect SkyPrep AI or Gemini in Settings, or paste a transcript below and generate from it.');
       return;
     }
-    startedAtRef.current = Date.now();
+    if (!resume || !startedAtRef.current) startedAtRef.current = Date.now();
     setBusy('transcribe');
     setError('');
     setStep('SkyPrep AI is watching the video and writing a study transcript…');
@@ -126,21 +126,31 @@ export function VideoReview() {
       const text = await transcribeYouTubeWithAi({ config, url });
       setTranscript(text);
       setStep(`Transcript ready · ${wordCount(text).toLocaleString()} words. Review it, then generate questions.`);
+      startedAtRef.current = null;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The video could not be transcribed.');
       setStep('');
     } finally {
-      startedAtRef.current = null;
       setBusy(null);
     }
   };
+
+  useEffect(() => {
+    const retryAfterBackground = () => {
+      if (document.visibilityState !== 'visible' || busy || !error || !videoId || !aiReady) return;
+      if (!/failed to send|failed to fetch|network|abort|interrupted|load failed|timed out|timeout/i.test(error)) return;
+      void transcribe(true);
+    };
+    document.addEventListener('visibilitychange', retryAfterBackground);
+    return () => document.removeEventListener('visibilitychange', retryAfterBackground);
+  }, [aiReady, busy, error, videoId, url, config]);
 
   useEffect(() => {
     if (resumedRef.current || !initialDraft || initialDraft.status !== 'running') return;
     if (initialDraft.url !== url || Date.now() - initialDraft.startedAt > 10 * 60 * 1000) return;
     resumedRef.current = true;
     if (aiReady && videoId) {
-      void transcribe();
+      void transcribe(true);
     } else {
       setError('Transcription was interrupted. Tap Transcribe video to resume.');
     }
