@@ -9,7 +9,6 @@ const FALLBACK_MODELS = [
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
-  'gemini-2.5-flash',
 ];
 const NON_TEXT_MODEL = /(embedding|aqa|imagen|veo|tts|audio|image|video|live)/i;
 let modelCache: { key: string; at: number; models: string[] } | null = null;
