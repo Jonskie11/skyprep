@@ -46,7 +46,7 @@ export function VideoReview() {
     [state.settings.aiProvider, state.settings.aiApiKey, state.settings.aiModel, state.settings.aiBaseUrl]
   );
   const aiReady = isAiConfigured(config);
-  const canTranscribe = aiReady && config.provider === 'gemini';
+  const canTranscribe = aiReady && (config.provider === 'gemini' || config.provider === 'skyprep');
 
   const transcribe = async () => {
     if (!videoId) {
@@ -54,12 +54,12 @@ export function VideoReview() {
       return;
     }
     if (!aiReady) {
-      setError('Connect Gemini in Settings, or paste a transcript below and generate from it.');
+      setError('Connect SkyPrep AI or Gemini in Settings, or paste a transcript below and generate from it.');
       return;
     }
     setBusy('transcribe');
     setError('');
-    setStep('Gemini is watching the video and writing a study transcript…');
+    setStep('SkyPrep AI is watching the video and writing a study transcript…');
     try {
       const text = await transcribeYouTubeWithAi({ config, url });
       setTranscript(text);
@@ -159,7 +159,7 @@ export function VideoReview() {
           <div className="eyebrow">Video review lab</div>
           <h1 className="page-title">Turn a YouTube review into a question set</h1>
           <p className="page-sub">
-            Paste a lecture, review, or discussion video. Gemini watches it, writes a study transcript, and SkyPrep
+            Paste a lecture, review, or discussion video. SkyPrep AI watches it, writes a study transcript, and
             turns that transcript into board-style questions with explanations.
           </p>
         </div>
@@ -206,7 +206,7 @@ export function VideoReview() {
             <div className="row row-wrap gap-8">
               <button type="button" className="btn btn-primary" onClick={() => void transcribe()} disabled={!videoId || busy !== null || !canTranscribe}>
                 {busy === 'transcribe' ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}
-                {busy === 'transcribe' ? 'Transcribing…' : 'Transcribe with Gemini'}
+                {busy === 'transcribe' ? 'Transcribing…' : 'Transcribe video'}
               </button>
               {videoId && (
                 <a className="btn btn-ghost" href={`https://www.youtube.com/watch?v=${videoId}`} target="_blank" rel="noreferrer">
@@ -218,7 +218,7 @@ export function VideoReview() {
               <div className="banner warn">
                 <AlertTriangle size={16} />
                 <span>
-                  Video transcription needs Gemini. Connect it in <Link to="/settings" style={{ fontWeight: 700, textDecoration: 'underline' }}>Settings</Link>,
+                  Video transcription needs SkyPrep AI or Gemini. Connect it in <Link to="/settings" style={{ fontWeight: 700, textDecoration: 'underline' }}>Settings</Link>,
                   or paste a transcript below.
                 </span>
               </div>
@@ -230,8 +230,8 @@ export function VideoReview() {
           <div className="card card-pad stack stack-3">
             <SectionHead title="Transcript" action={<span className="badge">{wordCount(transcript)} words</span>} />
             <span className="help">
-              Gemini fills this in. You can also paste a transcript or your own notes if the video has no captions or
-              Gemini cannot access it.
+              AI fills this in. You can also paste a transcript or your own notes if the video has no captions or
+              the AI cannot access it.
             </span>
             <textarea
               className="input video-transcript"
