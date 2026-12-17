@@ -394,6 +394,7 @@ export function migrateState(raw: AppState): AppState {
   const needsBoardSubjects = (raw.version ?? 1) < 4;
   const needsVideoLibrary = (raw.version ?? 1) < 5;
   const needsAiProxy = (raw.version ?? 1) < 6;
+  const needsCurrentAiModel = (raw.version ?? 1) < 7;
   const reordered = new Map<string, { previous: string[]; next: string[] }>();
   const questions = needsShuffle
     ? storedQuestions.map((question) => {
@@ -412,7 +413,8 @@ export function migrateState(raw: AppState): AppState {
   let provider = raw.settings?.aiProvider ?? 'gemini';
   const apiKey = raw.settings?.aiApiKey ?? legacy.geminiApiKey ?? '';
   if (needsAiProxy && provider === 'gemini' && !apiKey.trim()) provider = 'skyprep';
-  const rawModel = raw.settings?.aiModel ?? legacy.geminiModel ?? '';
+  let rawModel = raw.settings?.aiModel ?? legacy.geminiModel ?? '';
+  if (provider === 'skyprep' && needsCurrentAiModel) rawModel = defaultModelForProvider('skyprep');
   const providerDefault = defaultModelForProvider(provider);
   const model =
     provider === 'gemini'
@@ -510,7 +512,7 @@ export function migrateState(raw: AppState): AppState {
         ...legacyPrivate,
       },
     },
-    version: 6,
+    version: 7,
     subjects: [...rawSubjects, ...boardSubjects],
     sources: raw.sources ?? seed.sources,
     questions: [...questions, ...applicationQuestions],

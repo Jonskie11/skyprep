@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -238,9 +238,10 @@ export function Settings() {
       const discovered = await listAiModels(aiConfig);
       if (!discovered.length) throw new Error('No chat models were returned by this provider.');
       const merged = mergeGeminiModels(providerModels(state.settings.aiProvider), discovered);
-      const selected = merged.includes(state.settings.aiModel)
+      const preferred = state.settings.aiProvider === 'skyprep' ? discovered : merged;
+      const selected = preferred.includes(state.settings.aiModel)
         ? state.settings.aiModel
-        : merged[0];
+        : preferred[0];
       setCustomModelMode(false);
       dispatch({
         type: 'settings',
@@ -256,6 +257,13 @@ export function Settings() {
       setRefreshingModels(false);
     }
   };
+
+  useEffect(() => {
+    if (state.settings.aiProvider !== 'skyprep' || !state.settings.aiConnected) return;
+    void refreshModels();
+    // Refresh once when Settings opens; model availability changes over time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const saveProfile = () => {
     dispatch({

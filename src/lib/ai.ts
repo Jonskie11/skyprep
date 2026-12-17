@@ -128,22 +128,19 @@ export const DEEPSEEK_MODELS = ['deepseek-chat', 'deepseek-reasoner'];
 export const XAI_MODELS = ['grok-4', 'grok-3', 'grok-3-mini', 'grok-2-latest'];
 export const OLLAMA_MODELS = ['llama3.2', 'qwen2.5', 'mistral', 'gemma3', 'phi4'];
 export const LMSTUDIO_MODELS = ['local-model'];
-export const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 export const GEMINI_MODELS = [
-  'gemini-flash-latest',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-pro',
   'gemini-3.8-flash',
   'gemini-3.7-flash',
   'gemini-3.6-flash',
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
-  'gemini-3.1-pro-preview',
-  'gemini-3.1-pro-preview-customtools',
   'gemini-3.1-flash-lite',
   'gemini-3.1-flash-lite-preview',
   'gemini-3-flash-preview',
+  'gemini-3.1-pro-preview',
+  'gemini-3.1-pro-preview-customtools',
+  'gemini-flash-latest',
   'gemini-flash-lite-latest',
   'gemini-pro-latest',
   'gemini-4-argon',
@@ -455,9 +452,26 @@ export async function listAnthropicModels(
   return mergeGeminiModels((data.data ?? []).map((model) => String(model.id ?? '')).filter(Boolean));
 }
 
+async function listSkyPrepModels(): Promise<string[]> {
+  const supabase = getSupabase();
+  if (!supabase) return [...GEMINI_MODELS];
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData.session) return [...GEMINI_MODELS];
+  const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+    headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
+    body: { listModels: true },
+  });
+  if (error) {
+    const detail = await proxyErrorDetail(error);
+    throw new Error(detail || error.message || 'Could not load SkyPrep AI models.');
+  }
+  const models = (data as { models?: string[] } | null)?.models ?? [];
+  return models.length ? mergeGeminiModels(models) : [...GEMINI_MODELS];
+}
+
 export async function listAiModels(config: Pick<AiConfig, 'provider' | 'apiKey' | 'baseUrl'>): Promise<string[]> {
   if (config.provider === 'webllm') return [...WEBLLM_MODELS];
-  if (config.provider === 'skyprep') return [...GEMINI_MODELS];
+  if (config.provider === 'skyprep') return listSkyPrepModels();
   if (config.provider === 'gemini') return listGeminiModels(config.apiKey);
   if (config.provider === 'anthropic') return listAnthropicModels(config);
   return listOpenAiModels({
@@ -477,7 +491,7 @@ interface CallOptions {
 }
 
 const GEMINI_TIMEOUT_MS = 45_000;
-const GEMINI_FALLBACK_MODELS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'];
+const GEMINI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
 const GEMINI_WORKING_MODEL_KEY = 'skyprep.gemini.workingModel';
 let geminiModelCache: { key: string; at: number; models: string[] } | null = null;
 
