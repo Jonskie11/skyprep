@@ -487,6 +487,7 @@ interface CallOptions {
   temperature?: number;
   maxOutputTokens?: number;
   videoUrl?: string;
+  videoFps?: number;
   timeoutMs?: number;
   webSearch?: boolean;
 }
@@ -557,7 +558,7 @@ async function geminiFetch(
         signal: controller.signal,
         body: JSON.stringify({
           ...(options.system ? { systemInstruction: { parts: [{ text: options.system }] } } : {}),
-          contents: geminiContents(options.messages, options.videoUrl),
+          contents: geminiContents(options.messages, options.videoUrl, options.videoFps),
           ...(options.webSearch && useWebSearch ? { tools: [{ google_search: {} }] } : {}),
           generationConfig,
         }),
@@ -595,7 +596,7 @@ function geminiFailure(data: {
   return `Gemini returned no text${finish ? ` (${finish})` : ''}. Try another model.`;
 }
 
-function geminiContents(messages: AiMessage[], videoUrl?: string) {
+function geminiContents(messages: AiMessage[], videoUrl?: string, videoFps?: number) {
   let attachedVideo = false;
   return messages
     .filter(hasReadableContent)
@@ -607,7 +608,11 @@ function geminiContents(messages: AiMessage[], videoUrl?: string) {
         fileData?: { fileUri: string };
       }> = [];
       if (videoUrl && !attachedVideo && message.role === 'user') {
-        parts.push({ fileData: { fileUri: videoUrl } });
+        const videoPart: { fileData: { fileUri: string }; videoMetadata?: { fps: number } } = {
+          fileData: { fileUri: videoUrl },
+        };
+        if (videoFps) videoPart.videoMetadata = { fps: videoFps };
+        parts.push(videoPart);
         attachedVideo = true;
       }
       if (text) parts.push({ text });
@@ -914,6 +919,7 @@ async function callSkyPrepAi(config: AiConfig, options: CallOptions): Promise<st
       temperature: options.temperature,
       maxOutputTokens: options.maxOutputTokens,
       videoUrl: options.videoUrl,
+      videoFps: options.videoFps,
       timeoutMs: options.timeoutMs,
     },
   });
@@ -985,9 +991,10 @@ export async function transcribeYouTubeWithAi({
       },
     ],
     videoUrl: canonical,
+    videoFps: 0.5,
     temperature: 0.1,
     maxOutputTokens: 6144,
-    timeoutMs: 140_000,
+    timeoutMs: 290_000,
   });
   const transcript = raw.trim();
   if (!transcript) throw new Error('Gemini returned an empty transcript for this video.');

@@ -38,6 +38,7 @@ interface ProxyBody {
   listModels?: boolean;
   transcriptOnly?: boolean;
   webSearch?: boolean;
+  videoFps?: number;
 }
 
 function response(body: unknown, status = 200): Response {
@@ -92,7 +93,9 @@ function geminiContents(body: ProxyBody) {
     .map((message) => {
       const parts: Array<Record<string, unknown>> = [];
       if (body.videoUrl && !attachedVideo && message.role !== 'assistant') {
-        parts.push({ fileData: { fileUri: body.videoUrl } });
+        const videoPart: Record<string, unknown> = { fileData: { fileUri: body.videoUrl } };
+        if (body.videoFps) videoPart.videoMetadata = { fps: body.videoFps };
+        parts.push(videoPart);
         attachedVideo = true;
       }
       if (message.content?.trim()) parts.push({ text: message.content.trim() });
@@ -283,6 +286,10 @@ async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: stri
 
   for (const model of candidates) {
     let upstream = await generate(model, apiKey, body, true);
+    if (upstream.status === 400 && body.videoFps) {
+      // Older models reject videoMetadata; retry without the frame-rate hint.
+      upstream = await generate(model, apiKey, { ...body, videoFps: undefined }, true);
+    }
     if (upstream.status === 400 && body.webSearch) {
       // Some models reject Google Search tools; still return a useful answer without them.
       upstream = await generate(model, apiKey, { ...body, webSearch: false }, true);
@@ -370,6 +377,16 @@ Deno.serve(async (request) => {
     const result = await callGemini(geminiKey, body);
     return response(result);
   } catch (error) {
-    return response({ error: error instanceof Error ? error.message : 'SkyPrep AI failed.' }, 502);
+    const message = error instanceof Error ? error.message : 'SkyPrep AI failed.';
+    if (/abort|timed out|timeout/i.test(message)) {
+      return response(
+        {
+          error: 'Video analysis took too long. Try a shorter video, or paste the transcript below and generate from it.',
+          code: 'VIDEO_TIMEOUT',
+        },
+        504
+      );
+    }
+    return response({ error: message }, 502);
   }
 });
