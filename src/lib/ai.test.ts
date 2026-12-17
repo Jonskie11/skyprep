@@ -4,6 +4,7 @@ import {
   extractQuestionsFromTranscript,
   generateDevotionsWithAi,
   generateQuestionsForSubjectWithAi,
+  generateQuestionsFromWebWithAi,
   generateQuestionsWithAi,
   listGeminiModels,
   mergeGeminiModels,
@@ -202,6 +203,114 @@ describe('AI provider', () => {
     expect(prompt).toContain('application or scenario');
     expect(questions).toHaveLength(2);
     expect(questions[0].choices[questions[0].answer]).toBe('Transformational');
+  });
+
+  it('retries a web-search request without Google Search when the model is rate-limited', async () => {
+    const payload = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify([
+                  {
+                    type: 'mcq',
+                    stem: 'Which concept is central to operant conditioning?',
+                    choices: ['Reinforcement', 'Unconscious conflict', 'Self-actualization', 'Gestalt closure'],
+                    answer: 0,
+                    explanation: 'Operant conditioning changes behavior through reinforcement and punishment.',
+                    difficulty: 'easy',
+                  },
+                ]),
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { tools?: unknown[] };
+      if (body.tools?.length) {
+        return { ok: false, status: 429, json: async () => ({ error: { message: 'quota exceeded' } }) };
+      }
+      return { ok: true, status: 200, json: async () => payload };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await generateQuestionsFromWebWithAi({
+      config: { provider: 'gemini', apiKey: 'test-key', model: 'gemini-3.8-flash' },
+      subject: 'Industrial Psychology',
+      maxQuestions: 1,
+    });
+
+    expect(result.questions).toHaveLength(1);
+    expect(result.sources).toEqual([]);
+    expect(result.fallback).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const retryBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body ?? '{}')) as { tools?: unknown[] };
+    expect(retryBody.tools).toBeUndefined();
+  });
+
+  it('falls back to fresh AI questions when every web-search model is rate-limited', async () => {
+    const payload = {
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify([
+                  {
+                    type: 'mcq',
+                    stem: 'Which leadership style combines high structure and high consideration?',
+                    choices: ['Team management', 'Impoverished management', 'Country club management', 'Authority compliance'],
+                    answer: 0,
+                    explanation: 'Team management combines concern for people with concern for production.',
+                    difficulty: 'medium',
+                  },
+                ]),
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/models?')) {
+        return { ok: true, status: 200, json: async () => ({ models: [] }) };
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        tools?: unknown[];
+        contents?: Array<{ parts?: Array<{ text?: string }> }>;
+      };
+      const prompt = (body.contents?.[0]?.parts ?? []).map((part) => part.text ?? '').join('');
+      if (body.tools?.length || /Use Google Search/.test(prompt)) {
+        return { ok: false, status: 429, json: async () => ({ error: { message: 'quota exceeded' } }) };
+      }
+      if (/fresh, exam-quality questions/.test(prompt)) {
+        return { ok: true, status: 200, json: async () => payload };
+      }
+      return { ok: false, status: 429, json: async () => ({ error: { message: 'quota exceeded' } }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await generateQuestionsFromWebWithAi({
+      config: { provider: 'gemini', apiKey: 'test-key', model: 'gemini-3.8-flash' },
+      subject: 'Industrial Psychology',
+      maxQuestions: 1,
+    });
+
+    expect(result.questions).toHaveLength(1);
+    expect(result.sources).toEqual([]);
+    expect(result.fallback).toContain('out of quota');
+    expect(
+      fetchMock.mock.calls.some(([, init]) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          contents?: Array<{ parts?: Array<{ text?: string }> }>;
+        };
+        const prompt = (body.contents?.[0]?.parts ?? []).map((part) => part.text ?? '').join('');
+        return /fresh, exam-quality questions/.test(prompt);
+      })
+    ).toBe(true);
   });
 
   it('rewrites a single weak question with AI', async () => {
