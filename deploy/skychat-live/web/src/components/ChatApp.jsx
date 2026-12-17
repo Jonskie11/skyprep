@@ -375,7 +375,7 @@ export function ChatApp({ token, user, onUserChange }) {
   };
 
   const handleDragLeave = (event) => {
-    if (!dragHasFiles(event)) return;
+    if (!dragDepthRef.current) return;
     event.preventDefault();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (!dragDepthRef.current) setDraggingFiles(false);
