@@ -1,0 +1,171 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta';
+const FALLBACK_MODELS = [
+  'gemini-flash-latest',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-pro',
+];
+
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+interface ProxyMessage {
+  role?: 'user' | 'assistant';
+  content?: string;
+  images?: Array<{ mime?: string; data?: string }>;
+}
+
+interface ProxyBody {
+  model?: string;
+  system?: string;
+  messages?: ProxyMessage[];
+  json?: boolean;
+  temperature?: number;
+  maxOutputTokens?: number;
+  videoUrl?: string;
+  timeoutMs?: number;
+}
+
+function response(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+  });
+}
+
+function errorMessage(payload: unknown): string {
+  const data = payload as { error?: { message?: string }; message?: string } | null;
+  return data?.error?.message ?? data?.message ?? '';
+}
+
+function textFrom(payload: unknown): string {
+  const data = payload as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  } | null;
+  return (data?.candidates?.[0]?.content?.parts ?? [])
+    .map((part) => (typeof part.text === 'string' ? part.text : ''))
+    .join('')
+    .trim();
+}
+
+function geminiContents(body: ProxyBody) {
+  let attachedVideo = false;
+  return (body.messages ?? [])
+    .filter((message) => String(message.content ?? '').trim() || message.images?.length)
+    .map((message) => {
+      const parts: Array<Record<string, unknown>> = [];
+      if (body.videoUrl && !attachedVideo && message.role !== 'assistant') {
+        parts.push({ fileData: { fileUri: body.videoUrl } });
+        attachedVideo = true;
+      }
+      if (message.content?.trim()) parts.push({ text: message.content.trim() });
+      for (const image of (message.images ?? []).slice(0, 4)) {
+        if (image.mime && image.data) {
+          parts.push({ inlineData: { mimeType: image.mime, data: image.data } });
+        }
+      }
+      return { role: message.role === 'assistant' ? 'model' : 'user', parts };
+    });
+}
+
+async function generate(model: string, apiKey: string, body: ProxyBody, useThinking: boolean) {
+  const maxOutputTokens = Math.min(Math.max(Number(body.maxOutputTokens) || 2048, 512), 32768);
+  const generationConfig: Record<string, unknown> = {
+    temperature: typeof body.temperature === 'number' ? body.temperature : 0.6,
+    maxOutputTokens,
+  };
+  if (body.json) generationConfig.responseMimeType = 'application/json';
+  if (useThinking && /flash/i.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+
+  const timeoutMs = Math.min(Math.max(Number(body.timeoutMs) || 90_000, 15_000), 300_000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(`${GEMINI_URL}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        ...(body.system ? { systemInstruction: { parts: [{ text: body.system }] } } : {}),
+        contents: geminiContents(body),
+        generationConfig,
+      }),
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: string; model: string }> {
+  const selected = String(body.model ?? '').replace(/^models\//, '').trim();
+  const candidates = [...new Set([selected, ...FALLBACK_MODELS].filter(Boolean))];
+  let lastError = 'Gemini did not return an answer.';
+
+  for (const model of candidates) {
+    let upstream = await generate(model, apiKey, body, true);
+    if (upstream.status === 400) {
+      // Some aliases reject thinkingConfig even though they accept generateContent.
+      upstream = await generate(model, apiKey, body, false);
+    }
+    if (!upstream.ok) {
+      let detail = '';
+      try {
+        detail = errorMessage(await upstream.json());
+      } catch {
+        // ignore malformed upstream errors
+      }
+      lastError = `Gemini ${model} failed (${upstream.status})${detail ? `: ${detail}` : ''}`;
+      if ([401, 403, 404, 429, 500, 502, 503, 504].includes(upstream.status)) continue;
+      if (/not found|not supported|does not exist|invalid model|unknown model/i.test(detail)) continue;
+      throw new Error(lastError);
+    }
+    const data = await upstream.json();
+    const text = textFrom(data);
+    if (text) return { text, model };
+    lastError = `Gemini ${model} returned no text.`;
+  }
+  throw new Error(lastError);
+}
+
+Deno.serve(async (request) => {
+  if (request.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS });
+  if (request.method !== 'POST') return response({ error: 'Use POST.' }, 405);
+
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+  const geminiKey = Deno.env.get('GEMINI_API_KEY');
+  if (!supabaseUrl || !anonKey) return response({ error: 'Supabase function is not configured.' }, 500);
+  if (!geminiKey) return response({ error: 'GEMINI_API_KEY is not set on this project.' }, 500);
+
+  const authorization = request.headers.get('Authorization') ?? '';
+  if (!authorization.startsWith('Bearer ')) return response({ error: 'Sign in to use SkyPrep AI.' }, 401);
+
+  const supabase = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: authorization } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError || !authData.user) return response({ error: 'Your session expired. Sign in again.' }, 401);
+
+  let body: ProxyBody;
+  try {
+    body = await request.json();
+  } catch {
+    return response({ error: 'Send a JSON request body.' }, 400);
+  }
+  if (!Array.isArray(body.messages) || !body.messages.length) {
+    return response({ error: 'A message is required.' }, 400);
+  }
+
+  try {
+    const result = await callGemini(geminiKey, body);
+    return response(result);
+  } catch (error) {
+    return response({ error: error instanceof Error ? error.message : 'SkyPrep AI failed.' }, 502);
+  }
+});
