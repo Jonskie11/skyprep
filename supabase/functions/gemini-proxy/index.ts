@@ -2,11 +2,17 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta';
 const FALLBACK_MODELS = [
+  'gemini-3.8-flash',
   'gemini-flash-latest',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
   'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-pro',
 ];
+const NON_TEXT_MODEL = /(embedding|aqa|imagen|veo|tts|audio|image|video|live)/i;
+let modelCache: { key: string; at: number; models: string[] } | null = null;
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -29,6 +35,7 @@ interface ProxyBody {
   maxOutputTokens?: number;
   videoUrl?: string;
   timeoutMs?: number;
+  listModels?: boolean;
 }
 
 function response(body: unknown, status = 200): Response {
@@ -73,6 +80,35 @@ function geminiContents(body: ProxyBody) {
     });
 }
 
+async function availableModels(apiKey: string): Promise<string[]> {
+  const now = Date.now();
+  if (modelCache && modelCache.key === apiKey && now - modelCache.at < 10 * 60_000) {
+    return modelCache.models;
+  }
+  try {
+    const upstream = await fetch(`${GEMINI_URL}/models?key=${encodeURIComponent(apiKey)}&pageSize=1000`);
+    if (!upstream.ok) return [];
+    const data = (await upstream.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const models = (data.models ?? [])
+      .map((model) => String(model.name ?? '').replace(/^models\//, ''))
+      .filter((name) => /^gemini/i.test(name) && !NON_TEXT_MODEL.test(name))
+      .filter((name) => {
+        const methods = data.models?.find((model) => String(model.name ?? '').replace(/^models\//, '') === name)?.supportedGenerationMethods;
+        return !methods || methods.includes('generateContent');
+      });
+    const ordered = [
+      ...models.filter((name) => /flash/i.test(name)),
+      ...models.filter((name) => !/flash/i.test(name)),
+    ];
+    modelCache = { key: apiKey, at: now, models: ordered };
+    return ordered;
+  } catch {
+    return [];
+  }
+}
+
 async function generate(model: string, apiKey: string, body: ProxyBody, useThinking: boolean) {
   const maxOutputTokens = Math.min(Math.max(Number(body.maxOutputTokens) || 2048, 512), 32768);
   const generationConfig: Record<string, unknown> = {
@@ -103,7 +139,15 @@ async function generate(model: string, apiKey: string, body: ProxyBody, useThink
 
 async function callGemini(apiKey: string, body: ProxyBody): Promise<{ text: string; model: string }> {
   const selected = String(body.model ?? '').replace(/^models\//, '').trim();
-  const candidates = [...new Set([selected, ...FALLBACK_MODELS].filter(Boolean))];
+  const discovered = await availableModels(apiKey);
+  const selectedAvailable = !discovered.length || discovered.includes(selected);
+  const candidates = [
+    ...new Set([
+      selectedAvailable ? selected : '',
+      ...discovered,
+      ...FALLBACK_MODELS,
+    ].filter(Boolean)),
+  ];
   let lastError = 'Gemini did not return an answer.';
 
   for (const model of candidates) {
@@ -159,6 +203,13 @@ Deno.serve(async (request) => {
     body = await request.json();
   } catch {
     return response({ error: 'Send a JSON request body.' }, 400);
+  }
+  if (body.listModels) {
+    try {
+      return response({ models: await availableModels(geminiKey) });
+    } catch (error) {
+      return response({ error: error instanceof Error ? error.message : 'Could not list models.' }, 502);
+    }
   }
   if (!Array.isArray(body.messages) || !body.messages.length) {
     return response({ error: 'A message is required.' }, 400);
