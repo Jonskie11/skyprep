@@ -1,4 +1,4 @@
-name: Gemini video exact payload
+name: Gemini video budget matrix
 
 on:
   push:
@@ -8,31 +8,39 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
-      - name: Exact proxy payload without thinking
+      - name: Probe output budgets
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 - <<'PY'
           import json, os, subprocess
-          body = {
-            "contents": [{
-              "role": "user",
-              "parts": [
-                {"fileData": {"fileUri": "https://www.youtube.com/watch?v=MVfmFbrt_7o"},
-                 "videoMetadata": {"fps": 0.1}},
-                {"text": "Watch this YouTube review video and produce detailed study notes from the spoken content. Return only the notes."}
-              ]
-            }],
-            "generationConfig": {
-              "temperature": 0.1,
-              "maxOutputTokens": 6144,
-              "mediaResolution": "MEDIA_RESOLUTION_LOW"
-            }
-          }
-          open('/tmp/body.json','w').write(json.dumps(body))
-          for attempt in range(2):
+          long_prompt = "Watch this YouTube review video and produce detailed study notes from the spoken content. Return only the notes."
+          short_prompt = "Watch this YouTube review video and list the five main topics in one sentence each."
+          cases = [
+              ("short-6144", short_prompt, 6144),
+              ("long-1024", long_prompt, 1024),
+              ("long-2048", long_prompt, 2048),
+              ("long-4096", long_prompt, 4096),
+          ]
+          for name, prompt, budget in cases:
+              body = {
+                "contents": [{
+                  "role": "user",
+                  "parts": [
+                    {"fileData": {"fileUri": "https://www.youtube.com/watch?v=MVfmFbrt_7o"},
+                     "videoMetadata": {"fps": 0.1}},
+                    {"text": prompt}
+                  ]
+                }],
+                "generationConfig": {
+                  "temperature": 0.1,
+                  "maxOutputTokens": budget,
+                  "mediaResolution": "MEDIA_RESOLUTION_LOW"
+                }
+              }
+              open('/tmp/body.json','w').write(json.dumps(body))
               r = subprocess.run([
                   "curl", "-sS", "-L", "--max-time", "70",
                   "-X", "POST",
@@ -42,11 +50,9 @@ jobs:
                   "-o", "/tmp/out.json", "-w", "%{http_code} %{time_total} %{size_download}",
               ], capture_output=True, text=True)
               raw=open('/tmp/out.json', encoding='utf-8', errors='replace').read()
-              try:
-                  data=json.loads(raw)
-              except Exception:
-                  data={}
+              try: data=json.loads(raw)
+              except Exception: data={}
               text=''.join(p.get('text','') for c in data.get('candidates',[]) for p in c.get('content',{}).get('parts',[]))
               err=data.get('error',{}).get('message','')
-              print('attempt', attempt, r.stdout.strip(), 'text=', len(text), 'err=', err[:160])
+              print(name, r.stdout.strip(), 'text=', len(text), 'err=', err[:120])
           PY
