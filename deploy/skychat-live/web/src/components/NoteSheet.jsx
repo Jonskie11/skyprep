@@ -5,7 +5,7 @@ import { Avatar } from './Avatar.jsx';
 
 const NOTE_REACTIONS = ['❤️', '🙏', '😂', '😮', '🔥', '✨'];
 
-export function NoteSheet({ userId, onClose, onToast }) {
+export function NoteSheet({ userId, onClose, onReact, onReply }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -40,39 +40,27 @@ export function NoteSheet({ userId, onClose, onToast }) {
   }, [onClose]);
 
   const react = async (emoji) => {
-    if (!profile || reactionBusy) return;
+    if (!profile || reactionBusy || !onReact) return;
     setReactionBusy(emoji);
     setError('');
     try {
-      const result = await api(`/api/users/${profile.id}/note/reactions`, {
-        method: 'POST',
-        body: { emoji },
-      });
-      setProfile((current) => ({ ...current, noteReactions: result.reactions || [] }));
+      await onReact(emoji);
     } catch (err) {
-      setError(err.message || 'Could not save that reaction.');
+      setError(err.message || 'Could not open the conversation.');
     } finally {
       setReactionBusy('');
     }
   };
 
   const sendReply = async () => {
-    if (!profile || !reply.trim() || replyBusy) return;
+    if (!profile || !reply.trim() || replyBusy || !onReply) return;
     setReplyBusy(true);
     setError('');
     try {
-      const result = await api(`/api/users/${profile.id}/note/replies`, {
-        method: 'POST',
-        body: { body: reply.trim() },
-      });
-      setProfile((current) => ({
-        ...current,
-        noteReplies: [...(current.noteReplies || []), result.reply].filter(Boolean),
-      }));
+      await onReply(reply.trim());
       setReply('');
-      onToast?.('Reply sent.');
     } catch (err) {
-      setError(err.message || 'Could not send that reply.');
+      setError(err.message || 'Could not open the conversation.');
     } finally {
       setReplyBusy(false);
     }
@@ -97,8 +85,8 @@ export function NoteSheet({ userId, onClose, onToast }) {
               <Avatar user={profile || { name: 'Study buddy' }} size={48} />
               <div>
                 <span className="eyebrow">{profile?.name?.split(' ')[0] || 'Study buddy'}'s note</span>
-                <h2>Leave a little encouragement</h2>
-                <p><MessageCircle size={11} /> Disappears in {hoursLeft}h</p>
+                <h2>Send some encouragement</h2>
+                <p><MessageCircle size={11} /> Reactions and replies open in chat · {hoursLeft}h left</p>
               </div>
             </div>
 
@@ -122,7 +110,7 @@ export function NoteSheet({ userId, onClose, onToast }) {
             {note && (
               <>
                 <div className="profile-note-react-row note-sheet-react-row">
-                  <span className="tiny muted">React</span>
+                  <span className="tiny muted">React in chat</span>
                   {NOTE_REACTIONS.map((emoji) => {
                     const mine = profile?.noteReactions?.find((item) => item.emoji === emoji)?.mine;
                     return (
@@ -163,7 +151,7 @@ export function NoteSheet({ userId, onClose, onToast }) {
                       }
                     }}
                     maxLength={400}
-                    placeholder="Reply to this note…"
+                    placeholder="Reply in chat…"
                   />
                   <button type="button" className="btn btn-primary" onClick={() => void sendReply()} disabled={replyBusy || !reply.trim()}>
                     {replyBusy ? <LoaderCircle size={14} className="spin" /> : <Send size={14} />}

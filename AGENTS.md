@@ -152,7 +152,8 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 
 ### SkyChat profile, notes, presence, and Skyblue theme (2026-12-18)
 
-- Buddy notes open in `deploy/skychat-live/web/src/components/NoteSheet.jsx` from the note cloud on the buddy profile. The conversation list and thread header no longer repeat the note cloud, and the profile panel no longer contains inline note reactions/replies.
+- Buddy notes appear on conversation-list and profile avatars and open `deploy/skychat-live/web/src/components/NoteSheet.jsx`; the thread header and inline profile note section stay clean. Note reactions and replies are redirected into the direct chat as messages instead of only updating note data.
 - The profile cover scrolls with the profile panel; the avatar overlaps the cover while the name block starts below it. Do not move `.profile-cover` back outside `.profile-panel-scroll`.
+- Story reactions open the story owner's chat after the reaction is saved (the backend also writes a `story_reaction` notice); story replies already send a story card and open the chat.
 - `profiles.last_seen_at` is updated by `POST /api/presence` every 45 seconds. The client treats a buddy as active when seen within two minutes and refreshes conversations every minute so green presence dots stay current.
 - The `skyblue` app theme lives in `deploy/skychat-live/web/src/themes.js` and its palette is under `:root[data-skin="skyblue"]` in `src/styles.css`. Typing sounds respect the message-sound toggle and only play while the tab is visible.

@@ -329,8 +329,12 @@ export function StoryViewer({
     setReactionBusy(emoji);
     try {
       const result = await api(`/api/stories/${story.id}/reactions`, { method: 'POST', body: { emoji } });
-      setReactions(result.reactions || []);
-      onReactionsChange?.(story.id, result.reactions || []);
+      const nextReactions = result.reactions || [];
+      setReactions(nextReactions);
+      onReactionsChange?.(story.id, nextReactions);
+      if (nextReactions.some((item) => item.mine && item.emoji === emoji)) {
+        onStartChat?.(story.owner);
+      }
     } catch (err) {
       setReplyError(err.message);
     } finally {

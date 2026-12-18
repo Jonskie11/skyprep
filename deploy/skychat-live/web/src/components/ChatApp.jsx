@@ -76,7 +76,7 @@ import { canEditMessage, messageEditRemaining } from '../messageEdit.js';
 import { PinLock } from './PinLock.jsx';
 import { clearTrustedDevice } from '../chatPin.js';
 import { ChatBackground, BACKGROUND_PRESETS, preparePhoto } from './ChatBackground.jsx';
-import { ProfilePanel } from './ProfilePanel.jsx';
+import { NoteCloud, ProfilePanel } from './ProfilePanel.jsx';
 import { NoteSheet } from './NoteSheet.jsx';
 import { ProfileNoteComposer } from './ProfileNoteComposer.jsx';
 import { playChatChime, playReactionPop, playTypingTone, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
@@ -1872,6 +1872,19 @@ export function ChatApp({ token, user, onUserChange }) {
     }
   };
 
+  const redirectNoteInteraction = async (personId, body) => {
+    if (!personId || !String(body || '').trim()) return;
+    const result = await api('/api/conversations', { body: { peerId: personId } });
+    const conversation = result.conversation;
+    const form = new FormData();
+    form.append('body', String(body).trim());
+    form.append('kind', 'text');
+    await api(`/api/conversations/${conversation.id}/messages`, { form });
+    setNoteSheetId('');
+    await loadConversations();
+    await openConversation(conversation.id, conversation);
+  };
+
   const replyToStory = async (story, text) => {
     if (!story?.owner?.id || !text.trim()) return;
     const result = await api('/api/conversations', { body: { peerId: story.owner.id } });
@@ -3199,6 +3212,12 @@ export function ChatApp({ token, user, onUserChange }) {
                       size={44}
                     />
                   </button>
+                  {conversation.kind !== 'group' && (
+                    <NoteCloud
+                      note={conversation.peer?.note}
+                      onClick={conversation.peer?.id ? () => setNoteSheetId(conversation.peer.id) : undefined}
+                    />
+                  )}
                   {conversation.kind !== 'group' && isActiveNow(conversation.peer?.lastSeenAt) && (
                     <span className="presence-dot" title="Active now" aria-label="Active now" />
                   )}
@@ -4525,7 +4544,8 @@ export function ChatApp({ token, user, onUserChange }) {
         <NoteSheet
           userId={noteSheetId}
           onClose={() => setNoteSheetId('')}
-          onToast={showToast}
+          onReact={(emoji) => redirectNoteInteraction(noteSheetId, `Reacted ${emoji} to your note`)}
+          onReply={(text) => redirectNoteInteraction(noteSheetId, `Replied to your note: ${text}`)}
         />
       )}
       {noteComposerOpen && (
