@@ -314,9 +314,10 @@ async function callGemini(
         ].filter(Boolean)),
       ].slice(0, 20);
   let lastError = 'Gemini did not return an answer.';
+  const attempts: string[] = [];
   // Search grounding is slow. Leave room to retry the same model without search before the function deadline.
   const requestBody = body.videoUrl
-    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 120_000, 120_000) }
+    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 90_000, 90_000) }
     : body.webSearch
       ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 165_000, 75_000) }
       : body;
@@ -341,10 +342,11 @@ async function callGemini(
       : requestBody;
     let upstream: Response;
     try {
-      upstream = await generate(model, apiKey, requestForModel, true);
+      upstream = await generate(model, apiKey, requestForModel, body.videoUrl ? false : true);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       lastError = `Gemini ${model} failed${detail ? `: ${detail}` : ''}`;
+      attempts.push(`${model}: ${detail || 'request failed'}`);
       if (body.webSearch && /abort|timed out|timeout/i.test(detail)) {
         const text = await plainAnswer(model);
         if (text) {
@@ -403,6 +405,7 @@ async function callGemini(
         // ignore malformed upstream errors
       }
       lastError = `Gemini ${model} failed (${upstream.status})${detail ? `: ${detail}` : ''}`;
+      attempts.push(`${model}: HTTP ${upstream.status}${detail ? ` ${detail}` : ''}`);
       if ([401, 403, 404, 429, 500, 502, 503, 504].includes(upstream.status)) continue;
       if (/not found|not supported|does not exist|invalid model|unknown model/i.test(detail)) continue;
       throw new Error(lastError);
@@ -411,8 +414,11 @@ async function callGemini(
     const text = textFrom(data);
     if (text) return { text, model, sources: sourcesFrom(data) };
     lastError = `Gemini ${model} returned no text.`;
+    attempts.push(`${model}: no text`);
   }
-  throw new Error(lastError);
+  const error = new Error(lastError) as Error & { attempts?: string[] };
+  error.attempts = attempts;
+  throw error;
 }
 
 Deno.serve(async (request) => {
@@ -475,12 +481,14 @@ Deno.serve(async (request) => {
     return response(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'SkyPrep AI failed.';
+    const attempts = (error as { attempts?: string[] }).attempts;
     if (/abort|timed out|timeout/i.test(message)) {
       if (body.videoUrl || body.videoFps) {
         return response(
           {
             error: 'Video analysis took too long. Try a shorter video, or paste the transcript below and generate from it.',
             code: 'VIDEO_TIMEOUT',
+            attempts,
           },
           504
         );
