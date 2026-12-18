@@ -30,11 +30,17 @@ function normalizeCode(value) {
   return raw ? (raw.startsWith('SKY') ? raw : `SKY${raw}`) : '';
 }
 
+function noteIsLive(row) {
+  if (!row?.note) return false;
+  if (!row.note_expires_at) return true;
+  return new Date(row.note_expires_at).getTime() > Date.now();
+}
+
 function profile(row, viewerId = '') {
   if (!row) return null;
   const own = Boolean(viewerId && String(viewerId) === String(row.id));
   const visible = (flag) => own || flag !== false;
-  const noteVisible = own || row.note_privacy !== 'private';
+  const noteVisible = (own || row.note_privacy !== 'private') && noteIsLive(row);
   return {
     id: row.id,
     name: row.name || '',
@@ -46,12 +52,15 @@ function profile(row, viewerId = '') {
     createdAt: row.created_at,
     coverUrl: row.cover_url || '',
     bio: visible(row.show_bio) ? row.bio || '' : '',
+    memoryVerse: visible(row.show_verse) ? row.memory_verse || '' : '',
     school: visible(row.show_school) ? row.school || '' : '',
     course: visible(row.show_course) ? row.course || '' : '',
     note: noteVisible ? row.note || '' : '',
+    noteExpiresAt: noteVisible ? row.note_expires_at || null : null,
     notePrivacy: row.note_privacy === 'private' ? 'private' : 'buddies',
     showEmail: row.show_email !== false,
     showBio: row.show_bio !== false,
+    showVerse: row.show_verse !== false,
     showSchool: row.show_school !== false,
     showCourse: row.show_course !== false,
   };
@@ -452,10 +461,22 @@ async function apiMe(method, body) {
       if (cover.length > 2_500_000) fail('That cover photo is too large.', 413);
       patch.cover_url = cover;
     }
+    if (body?.avatarUrl !== undefined) {
+      const avatar = String(body.avatarUrl || '');
+      if (avatar && !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(avatar) && !/^https?:\/\//i.test(avatar)) {
+        fail('That profile photo could not be saved.');
+      }
+      if (avatar.length > 2_500_000) fail('That profile photo is too large.', 413);
+      patch.avatar_url = avatar;
+    }
     if (body?.bio !== undefined) patch.bio = String(body.bio || '').trim().slice(0, 400);
+    if (body?.memoryVerse !== undefined) patch.memory_verse = String(body.memoryVerse || '').trim().slice(0, 240);
     if (body?.school !== undefined) patch.school = String(body.school || '').trim().slice(0, 80);
     if (body?.course !== undefined) patch.course = String(body.course || '').trim().slice(0, 80);
-    if (body?.note !== undefined) patch.note = String(body.note || '').trim().slice(0, 160);
+    if (body?.note !== undefined) {
+      patch.note = String(body.note || '').trim().slice(0, 160);
+      patch.note_expires_at = patch.note ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : null;
+    }
     if (body?.notePrivacy !== undefined) {
       if (!['buddies', 'private'].includes(body.notePrivacy)) fail('Choose a valid note privacy.');
       patch.note_privacy = body.notePrivacy;
@@ -463,6 +484,7 @@ async function apiMe(method, body) {
     for (const [key, column] of [
       ['showEmail', 'show_email'],
       ['showBio', 'show_bio'],
+      ['showVerse', 'show_verse'],
       ['showSchool', 'show_school'],
       ['showCourse', 'show_course'],
     ]) {
@@ -527,7 +549,7 @@ async function apiUserProfile(id) {
     if (!shared) fail('You can only view profiles of your study buddies.', 403);
   }
   const result = profile(data, me);
-  const canSeeNote = data.id === me || (data.note && data.note_privacy !== 'private');
+  const canSeeNote = Boolean(result.note);
   if (canSeeNote) {
     const [reactions, replies] = await Promise.all([
       profileNoteReactions(client, data.id, me),
@@ -554,7 +576,7 @@ async function apiProfileNoteReaction(id, body) {
   if (target.id !== me) {
     const { data: shared } = await client.rpc('shares_conversation_with', { other_id: target.id });
     if (!shared) fail('You can only react to your study buddies.', 403);
-    if (!target.note || target.note_privacy === 'private') fail('That note is private.', 403);
+    if (!noteIsLive(target) || target.note_privacy === 'private') fail('That note is private or has expired.', 403);
   }
   const { data: existing, error: readError } = await client
     .from('profile_note_reactions')
@@ -590,7 +612,7 @@ async function apiProfileNoteReply(id, body) {
   if (target.id !== me) {
     const { data: shared } = await client.rpc('shares_conversation_with', { other_id: target.id });
     if (!shared) fail('You can only reply to your study buddies.', 403);
-    if (!target.note || target.note_privacy === 'private') fail('That note is private.', 403);
+    if (!noteIsLive(target) || target.note_privacy === 'private') fail('That note is private or has expired.', 403);
   }
   const { data, error: writeError } = await client
     .from('profile_note_replies')

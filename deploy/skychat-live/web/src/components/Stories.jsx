@@ -165,7 +165,7 @@ export function StoryReplyCard({ story, mine, reaction = '' }) {
   );
 }
 
-export function StoriesRail({ stories, user, loading, onAdd, onOpen }) {
+export function StoriesRail({ stories, user, loading, note, noteExpiresAt, onAdd, onOpen, onNote }) {
   const groups = new Map();
   for (const story of stories) {
     if (!storyIsLive(story)) continue;
@@ -173,12 +173,29 @@ export function StoriesRail({ stories, user, loading, onAdd, onOpen }) {
     groups.get(story.owner.id).items.push(story);
   }
   const ordered = [...groups.values()].sort((a, b) => (a.owner.id === user.id ? -1 : b.owner.id === user.id ? 1 : 0));
+  const liveNote = note && (!noteExpiresAt || new Date(noteExpiresAt).getTime() > Date.now()) ? note : '';
+  const noteHoursLeft = noteExpiresAt
+    ? Math.max(1, Math.ceil((new Date(noteExpiresAt).getTime() - Date.now()) / 3600000))
+    : 24;
+  const notePreview = liveNote.length > 16 ? `${liveNote.slice(0, 16)}…` : liveNote;
   return (
     <div className="stories-rail-wrap">
       <div className="stories-rail">
         <button type="button" className="story-bubble mine" onClick={onAdd}>
-          <span className="story-ring add-ring"><span className="story-avatar">{user.name?.[0]?.toUpperCase() || '?'}</span><span className="story-plus"><Plus size={12} /></span></span>
+          <span className="story-ring add-ring"><span className="story-avatar"><Avatar user={user} size={44} /></span><span className="story-plus"><Plus size={12} /></span></span>
           <span className="story-name">Your story</span>
+        </button>
+        <button
+          type="button"
+          className={`story-note-cloud ${liveNote ? 'has-note' : ''}`}
+          onClick={onNote}
+          aria-label={liveNote ? 'Replace your profile note' : 'Add a profile note'}
+        >
+          <span className="story-note-cloud-shape">
+            <Sparkles size={11} />
+            <strong>{liveNote ? notePreview : 'Add note'}</strong>
+          </span>
+          <span className="story-name">{liveNote ? `Your note · ${noteHoursLeft}h` : '24 hours'}</span>
         </button>
         {ordered.map((group) => {
           const viewed = group.owner.id !== user.id && group.items.every((item) => item.viewed);

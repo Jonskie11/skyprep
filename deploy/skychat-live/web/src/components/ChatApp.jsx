@@ -77,6 +77,7 @@ import { PinLock } from './PinLock.jsx';
 import { clearTrustedDevice } from '../chatPin.js';
 import { ChatBackground, BACKGROUND_PRESETS, preparePhoto } from './ChatBackground.jsx';
 import { NoteCloud, ProfilePanel } from './ProfilePanel.jsx';
+import { ProfileNoteComposer } from './ProfileNoteComposer.jsx';
 import { playChatChime, playReactionPop, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
 import { APP_THEMES, applyAppTheme, readAppTheme, saveAppTheme } from '../themes.js';
 import {
@@ -280,6 +281,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [mobileList, setMobileList] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
   const [buddyProfileId, setBuddyProfileId] = useState('');
+  const [noteComposerOpen, setNoteComposerOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [nickname, setNickname] = useState(user.name || '');
   const [nicknameBusy, setNicknameBusy] = useState(false);
@@ -3023,6 +3025,17 @@ export function ChatApp({ token, user, onUserChange }) {
               type="button"
               className="profile-action"
               onClick={() => {
+                setProfileOpen(false);
+                setArchivedOpen(true);
+              }}
+            >
+              <Archive size={15} /> Archived conversations
+              {archivedCount > 0 && <small className="profile-action-count">{archivedCount}</small>}
+            </button>
+            <button
+              type="button"
+              className="profile-action"
+              onClick={() => {
                 const next = !soundOn;
                 setSoundOn(next);
                 storage.setItem('skychat.sound', next ? 'on' : 'off');
@@ -3089,22 +3102,23 @@ export function ChatApp({ token, user, onUserChange }) {
           stories={stories}
           user={user}
           loading={storiesLoading}
+          note={user.note}
+          noteExpiresAt={user.noteExpiresAt}
           onAdd={() => { setStoryDraft(null); setStoryComposer(true); }}
           onOpen={(items, index) => setStoryView({ stories: items, index })}
+          onNote={() => setNoteComposerOpen(true)}
         />
 
         <div className="sidebar-actions">
           <span className="eyebrow">{archivedOpen ? 'Archived chats' : 'Your conversations'}</span>
           <div className="sidebar-action-buttons">
-            {!archivedOpen && (
+            {archivedOpen ? (
+              <button type="button" className="archive-toggle" onClick={() => setArchivedOpen(false)}>
+                <ArrowLeft size={14} /> Back to conversations
+              </button>
+            ) : (
               <button type="button" className="new-chat-btn" onClick={() => setNewChat(true)}>
                 <UserPlus size={15} /> Add study buddy
-              </button>
-            )}
-            { (archivedCount > 0 || archivedOpen) && (
-              <button type="button" className="archive-toggle" onClick={() => setArchivedOpen((open) => !open)}>
-                {archivedOpen ? <ArrowLeft size={14} /> : <Archive size={14} />}
-                {archivedOpen ? 'Back' : `Archived ${archivedCount}`}
               </button>
             )}
           </div>
@@ -4449,7 +4463,19 @@ export function ChatApp({ token, user, onUserChange }) {
           me={user}
           onClose={() => setBuddyProfileId('')}
           onOpenChat={(personId) => void openProfileChat(personId)}
+          onOpenNote={() => {
+            setBuddyProfileId('');
+            setNoteComposerOpen(true);
+          }}
           onUserChange={onUserChange}
+          onToast={showToast}
+        />
+      )}
+      {noteComposerOpen && (
+        <ProfileNoteComposer
+          user={user}
+          onClose={() => setNoteComposerOpen(false)}
+          onSaved={onUserChange}
           onToast={showToast}
         />
       )}

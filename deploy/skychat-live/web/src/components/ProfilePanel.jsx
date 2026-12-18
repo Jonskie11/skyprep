@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Camera,
   Check,
   GraduationCap,
   ImagePlus,
@@ -48,7 +49,7 @@ export function NoteCloud({ note, onClick, label = 'Profile note' }) {
   );
 }
 
-export function ProfilePanel({ userId, me, onClose, onOpenChat, onUserChange, onToast }) {
+export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUserChange, onToast }) {
   const isMe = userId === me.id;
   const [profile, setProfile] = useState(null);
   const [form, setForm] = useState(null);
@@ -57,10 +58,12 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onUserChange, on
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
   const [reactionBusy, setReactionBusy] = useState('');
   const [reply, setReply] = useState('');
   const [replyBusy, setReplyBusy] = useState(false);
   const coverRef = useRef(null);
+  const avatarRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -135,6 +138,24 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onUserChange, on
     }
   };
 
+  const uploadAvatar = async (file) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Choose an image for your profile photo.');
+      return;
+    }
+    setAvatarBusy(true);
+    setError('');
+    try {
+      const avatarUrl = await preparePhoto(file);
+      setForm((current) => ({ ...current, avatarUrl }));
+    } catch (err) {
+      setError(err.message || 'That profile photo could not be prepared.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
   const saveProfile = async () => {
     if (!isMe || !form || saving) return;
     setSaving(true);
@@ -144,14 +165,15 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onUserChange, on
       const result = await api('/api/me', {
         method: 'PATCH',
         body: {
+          avatarUrl: form.avatarUrl,
           coverUrl: form.coverUrl,
           bio: form.bio,
+          memoryVerse: form.memoryVerse,
           school: form.school,
           course: form.course,
-          note: form.note,
-          notePrivacy: form.notePrivacy,
           showEmail: form.showEmail,
           showBio: form.showBio,
+          showVerse: form.showVerse,
           showSchool: form.showSchool,
           showCourse: form.showCourse,
         },
@@ -206,8 +228,13 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onUserChange, on
   };
 
   const cover = isMe ? form?.coverUrl : profile?.coverUrl;
-  const note = isMe ? form?.note : profile?.note;
-  const displayProfile = profile || { name: 'Study buddy', avatarUrl: '' };
+  const note = profile?.note || '';
+  const displayProfile = profile
+    ? { ...profile, avatarUrl: isMe ? (form?.avatarUrl ?? profile.avatarUrl) : profile.avatarUrl }
+    : { name: 'Study buddy', avatarUrl: '' };
+  const noteHoursLeft = profile?.noteExpiresAt
+    ? Math.max(1, Math.ceil((new Date(profile.noteExpiresAt).getTime() - Date.now()) / 3600000))
+    : 24;
 
   return (
     <div className="modal-scrim profile-scrim" onMouseDown={onClose}>
@@ -265,7 +292,32 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onUserChange, on
               <div className="profile-identity">
                 <span className="profile-avatar-wrap">
                   <Avatar user={displayProfile} size={86} />
-                  <NoteCloud note={note} />
+                  <NoteCloud note={note} onClick={isMe ? onOpenNote : undefined} />
+                  {isMe && (
+                    <>
+                      <input
+                        ref={avatarRef}
+                        type="file"
+                        accept="image/*"
+                        hidden
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = '';
+                          void uploadAvatar(file);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="profile-avatar-edit"
+                        onClick={() => avatarRef.current?.click()}
+                        disabled={avatarBusy}
+                        aria-label="Change profile picture"
+                        title="Change profile picture"
+                      >
+                        {avatarBusy ? <LoaderCircle size={13} className="spin" /> : <Camera size={13} />}
+                      </button>
+                    </>
+                  )}
                 </span>
                 <div className="profile-identity-copy">
                   <div className="profile-name-row">
@@ -291,8 +343,10 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onUserChange, on
                 <>
                   <div className="profile-section">
                     <span className="eyebrow">About you</span>
-                    <label className="label" htmlFor="profile-bio">Bio</label>
-                    <textarea id="profile-bio" className="input profile-textarea" maxLength={400} placeholder="A little about you and your board exam journey…" {...field('bio')} />
+                    <textarea className="input profile-textarea" maxLength={400} placeholder="A little about you and your board exam journey…" {...field('bio')} />
+                    <label className="label">Memory verse
+                      <textarea className="input profile-textarea profile-verse-input" maxLength={240} placeholder="A verse you are holding onto…" {...field('memoryVerse')} />
+                    </label>
                     <div className="profile-two-col">
                       <label className="label">School
                         <input className="input" maxLength={80} placeholder="School or university" {...field('school')} />
@@ -301,73 +355,70 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onUserChange, on
                         <input className="input" maxLength={80} placeholder="Course or program" {...field('course')} />
                       </label>
                     </div>
-                  </div>
-
-                  <div className="profile-section">
-                    <span className="eyebrow">Your note</span>
-                    <div className="profile-note-editor">
-                      <textarea className="input profile-textarea" maxLength={160} placeholder="A short note for your study buddies…" {...field('note')} />
-                      <label className="label" htmlFor="profile-note-privacy">Who can see your note?</label>
-                      <select
-                        id="profile-note-privacy"
-                        className="input"
-                        value={form?.notePrivacy || 'buddies'}
-                        onChange={(event) => setForm((current) => ({ ...current, notePrivacy: event.target.value }))}
-                      >
-                        <option value="buddies">Study buddies can see and react</option>
-                        <option value="private">Only me</option>
-                      </select>
-                      <p className="profile-hint">Your note appears as a little cloud on your profile picture.</p>
-                    </div>
+                    <button type="button" className="btn btn-ghost profile-photo-button" onClick={() => avatarRef.current?.click()} disabled={avatarBusy}>
+                      {avatarBusy ? <LoaderCircle size={14} className="spin" /> : <Camera size={14} />}
+                      {avatarBusy ? 'Preparing…' : 'Change profile picture'}
+                    </button>
+                    <p className="profile-hint">Tap the camera on your photo or the cover button to change your pictures.</p>
                   </div>
 
                   <div className="profile-section">
                     <span className="eyebrow">What study buddies can see</span>
                     <div className="profile-privacy-grid">
                       <label className="profile-toggle"><input type="checkbox" {...toggle('showEmail')} /> Email</label>
-                      <label className="profile-toggle"><input type="checkbox" {...toggle('showBio')} /> Bio</label>
+                      <label className="profile-toggle"><input type="checkbox" {...toggle('showBio')} /> About you</label>
+                      <label className="profile-toggle"><input type="checkbox" {...toggle('showVerse')} /> Memory verse</label>
                       <label className="profile-toggle"><input type="checkbox" {...toggle('showSchool')} /> School</label>
                       <label className="profile-toggle"><input type="checkbox" {...toggle('showCourse')} /> Course</label>
                     </div>
                   </div>
-                </>
-              ) : (
-                <>
-                  {displayProfile.bio && (
-                    <div className="profile-section">
-                      <span className="eyebrow">About</span>
-                      <p className="profile-bio">{displayProfile.bio}</p>
-                    </div>
-                  )}
-                  {(displayProfile.school || displayProfile.course) && (
-                    <div className="profile-section">
-                      <span className="eyebrow">Study</span>
-                      <div className="profile-fact-grid">
-                        {displayProfile.school && <span><School size={14} /><strong>{displayProfile.school}</strong><small>School</small></span>}
-                        {displayProfile.course && <span><GraduationCap size={14} /><strong>{displayProfile.course}</strong><small>Course</small></span>}
-                      </div>
-                    </div>
-                  )}
-                  {!displayProfile.bio && !displayProfile.school && !displayProfile.course && !displayProfile.email && (
-                    <div className="profile-section profile-empty">
-                      <Lock size={18} />
-                      <p>This study buddy keeps most profile details private.</p>
-                    </div>
-                  )}
-                </>
-              )}
-
-              <div className="profile-section profile-note-section">
-                <span className="eyebrow">Profile note</span>
-                {note ? (
+                  </>
+                ) : (
                   <>
+                    {displayProfile.memoryVerse && (
+                      <div className="profile-section">
+                        <span className="eyebrow">Memory verse</span>
+                        <blockquote className="profile-verse">
+                          <BookOpen size={16} />
+                          <p>{displayProfile.memoryVerse}</p>
+                        </blockquote>
+                      </div>
+                    )}
+                    {displayProfile.bio && (
+                      <div className="profile-section">
+                        <p className="profile-bio">{displayProfile.bio}</p>
+                      </div>
+                    )}
+                    {(displayProfile.school || displayProfile.course) && (
+                      <div className="profile-section">
+                        <span className="eyebrow">Study</span>
+                        <div className="profile-fact-grid">
+                          {displayProfile.school && <span><School size={14} /><strong>{displayProfile.school}</strong><small>School</small></span>}
+                          {displayProfile.course && <span><GraduationCap size={14} /><strong>{displayProfile.course}</strong><small>Course</small></span>}
+                        </div>
+                      </div>
+                    )}
+                    {!displayProfile.memoryVerse && !displayProfile.bio && !displayProfile.school && !displayProfile.course && !displayProfile.email && (
+                      <div className="profile-section profile-empty">
+                        <Lock size={18} />
+                        <p>This study buddy keeps most profile details private.</p>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {note && (
+                  <div className="profile-section profile-note-section">
+                    <span className="eyebrow">Note · {noteHoursLeft}h left</span>
                     <div className="profile-note-card">
                       <Sparkles size={15} />
                       <p>{note}</p>
-                      {isMe && (
-                        <span className={`profile-note-privacy ${form?.notePrivacy === 'private' ? 'private' : ''}`}>
-                          {form?.notePrivacy === 'private' ? <><Lock size={10} /> Only me</> : <><MessageCircle size={10} /> Study buddies</>}
+                      {isMe ? (
+                        <span className={`profile-note-privacy ${profile?.notePrivacy === 'private' ? 'private' : ''}`}>
+                          {profile?.notePrivacy === 'private' ? <><Lock size={10} /> Only me</> : <><MessageCircle size={10} /> Study buddies</>}
                         </span>
+                      ) : (
+                        <span className="profile-note-privacy"><MessageCircle size={10} /> {noteHoursLeft}h</span>
                       )}
                     </div>
                     {profile?.noteReactions?.length > 0 && (
@@ -429,11 +480,13 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onUserChange, on
                         </button>
                       </div>
                     )}
-                  </>
-                ) : (
-                  <p className="profile-hint">{isMe ? 'Add a note above to share a little thought with your study buddies.' : 'No note shared right now.'}</p>
+                    {isMe && (
+                      <button type="button" className="btn btn-ghost profile-note-replace" onClick={onOpenNote}>
+                        <Sparkles size={14} /> Replace note
+                      </button>
+                    )}
+                  </div>
                 )}
-              </div>
 
               <div className="profile-panel-foot">
                 {isMe ? (

@@ -47,7 +47,7 @@ const appAuthBase = (() => {
 export const APP_AUTH_URL = appAuthBase;
 export const GOOGLE_AUTH_URL = `${APP_AUTH_URL}/?auth=google`;
 export const SESSION_KEY = 'skyprep.skychat.session';
-const CHAT_VERSION = '2026-12-08-4';
+const CHAT_VERSION = '2026-12-08-5';
 
 export interface SkyAccount {
   id: string;
