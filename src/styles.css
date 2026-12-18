@@ -3263,3 +3263,11 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
   opacity: 1;
   box-shadow: none;
 }
+
+/* Keep AI Buddy secondary copy readable on every accent and theme. */
+.chat-bubble .muted,
+.chat-typing,
+.chat-head .tiny.muted,
+.chat-followups > .tiny.muted {
+  color: var(--ink-soft);
+}
