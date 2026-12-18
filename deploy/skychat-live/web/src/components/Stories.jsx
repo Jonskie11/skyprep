@@ -143,13 +143,15 @@ function StoryOverlay({ item, editable = false, onMove, onRemove }) {
   );
 }
 
-export function StoryReplyCard({ story, mine }) {
+export function StoryReplyCard({ story, mine, reaction = '' }) {
   if (!story) return null;
   const preview = story.text || story.caption
     || (story.kind === 'photo' ? 'A photo story' : story.kind === 'gif' ? 'A GIF story' : story.kind === 'music' ? 'A music story' : 'A story');
   return (
     <div className={`story-reply-card ${mine ? 'mine' : ''}`}>
-      <span className="story-reply-label"><MessageCircle size={12} /> Replied to a story</span>
+      <span className="story-reply-label">
+        {reaction ? <><SmilePlus size={12} /> Reacted {reaction} to {mine ? 'a story' : 'your story'}</> : <><MessageCircle size={12} /> Replied to a story</>}
+      </span>
       <strong>{story.owner?.name || 'A study buddy'}</strong>
       <p>{preview}</p>
     </div>

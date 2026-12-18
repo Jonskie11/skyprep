@@ -538,6 +538,13 @@ async function apiStoryReaction(id, body) {
   const me = await uidOrThrow();
   const emoji = String(body?.emoji || '').trim().slice(0, 12);
   if (!emoji) fail('Choose a reaction.');
+  const { data: story, error: storyError } = await client
+    .from('stories')
+    .select('id, owner_id, kind, text, caption, created_at')
+    .eq('id', id)
+    .maybeSingle();
+  if (storyError) throw new Error(storyError.message);
+  if (!story) fail('That story was not found.', 404);
   const { data: existing, error: readError } = await client
     .from('story_reactions')
     .select('*')
@@ -559,6 +566,54 @@ async function apiStoryReaction(id, body) {
   }
   const { data: rows, error } = await client.from('story_reactions').select('*').eq('story_id', id);
   if (error) throw new Error(error.message);
+  const myReaction = (rows || []).find((row) => row.user_id === me)?.emoji || '';
+
+  if (story.owner_id !== me) {
+    try {
+      const { data: conversationId, error: conversationError } = await client.rpc('create_direct_conversation', {
+        peer_id: story.owner_id,
+      });
+      if (conversationError) throw new Error(conversationError.message);
+      const cid = Array.isArray(conversationId) ? conversationId[0] : conversationId;
+      if (cid) {
+        const { data: notices } = await client
+          .from('messages')
+          .select('id, meta')
+          .eq('conversation_id', cid)
+          .eq('sender_id', me)
+          .eq('kind', 'story_reaction');
+        for (const notice of notices || []) {
+          if (notice.meta?.story?.id !== id) continue;
+          await client.from('messages').delete().eq('id', notice.id);
+        }
+        if (myReaction) {
+          const owners = await profilesByIds(client, [story.owner_id]);
+          const owner = profile(owners.get(story.owner_id));
+          const storyMeta = {
+            id: story.id,
+            kind: story.kind || 'text',
+            text: story.text || '',
+            caption: story.caption || '',
+            owner: { id: story.owner_id, name: owner?.name || 'A study buddy' },
+            createdAt: story.created_at,
+          };
+          const { error: noticeError } = await client.from('messages').insert({
+            id: crypto.randomUUID(),
+            conversation_id: cid,
+            sender_id: me,
+            body: `Reacted ${myReaction} to your story`,
+            kind: 'story_reaction',
+            meta: { story: storyMeta, reaction: myReaction },
+            forwarded: false,
+          });
+          if (noticeError) throw new Error(noticeError.message);
+        }
+      }
+    } catch {
+      // The reaction itself is still saved if the conversation notice cannot be written.
+    }
+  }
+
   return { reactions: storyReactionSummary((rows || []).filter((row) => row.user_id === me), me) };
 }
 
@@ -711,7 +766,7 @@ async function apiMessages(method, conversationId, form) {
   }
   await assertCanMessage(client, conversationId, me);
   const body = String(form.get('body') || '').slice(0, 20000);
-  const kind = ['text', 'devotion', 'contact', 'encrypted', 'call', 'voice', 'system', 'story'].includes(String(form.get('kind') || ''))
+  const kind = ['text', 'devotion', 'contact', 'encrypted', 'call', 'voice', 'system', 'story', 'story_reaction'].includes(String(form.get('kind') || ''))
     ? String(form.get('kind'))
     : 'text';
   const replyToId = String(form.get('replyToId') || '') || null;

@@ -3034,7 +3034,8 @@ export function ChatApp({ token, user, onUserChange }) {
                   const delivery = message.readAt ? 'Seen' : message.deliveredAt ? 'Delivered' : 'Sent';
                   const devotion = message.kind === 'devotion' ? message.meta?.devotion : null;
                   const contact = message.kind === 'contact' ? message.meta?.contact : null;
-                  const storyReply = message.kind === 'story' ? message.meta?.story : null;
+                  const storyReply = message.kind === 'story' || message.kind === 'story_reaction' ? message.meta?.story : null;
+                  const storyReaction = message.kind === 'story_reaction' ? message.meta?.reaction : '';
                   const callLog = message.kind === 'call' ? message.meta?.call : null;
                   const voiceLoaded = voiceMessageId === message.id;
                   const voiceTotal = Number(message.meta?.voice?.duration)
@@ -3075,7 +3076,7 @@ export function ChatApp({ token, user, onUserChange }) {
                             </button>
                           )}
                           {devotion && <DevotionCard devotion={devotion} mine={mine} />}
-                          {storyReply && <StoryReplyCard story={storyReply} mine={mine} />}
+                          {storyReply && <StoryReplyCard story={storyReply} mine={mine} reaction={storyReaction} />}
                           {contact && <ContactCard contact={contact} mine={contact.id === user.id} />}
                           {callLog && <CallLog call={callLog} mine={mine} onCall={() => startCall(callLog.type === 'video')} />}
                           {message.kind === 'voice' && message.file && (
@@ -3116,7 +3117,7 @@ export function ChatApp({ token, user, onUserChange }) {
                             </div>
                           )}
                           {message.file && message.kind !== 'voice' && <Attachment message={message} conversation={active} userId={user.id} onOpenMedia={setMediaViewer} />}
-                          {message.kind === 'text' && message.body && <p className="bubble-text">{message.body}</p>}
+                          {(message.kind === 'text' || message.kind === 'story') && message.body && <p className="bubble-text">{message.body}</p>}
                           <span className="bubble-time">
                             {formatTime(message.createdAt)}
                             {message.editedAt && <span className="edited-label" title={`Edited ${formatTime(message.editedAt)}`}>edited</span>}
