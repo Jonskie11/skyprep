@@ -1,0 +1,67 @@
+name: Video proxy integration test
+
+on:
+  push:
+    paths:
+      - .github/workflows/video-proxy-test.yml
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Invoke the deployed video proxy with a real user
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          PROJECT_REF=hgpvpplcwrpvejkvgbdb
+          SUPABASE_URL="https://$PROJECT_REF.supabase.co"
+          curl -fsS "https://api.supabase.com/v1/projects/$PROJECT_REF/api-keys?reveal=true" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -o /tmp/keys.json
+          ANON_KEY=$(python3 -c "import json; d=json.load(open('/tmp/keys.json')); print(next(x['api_key'] for x in d if x.get('name')=='anon'))")
+          SERVICE_KEY=$(python3 -c "import json; d=json.load(open('/tmp/keys.json')); print(next(x['api_key'] for x in d if x.get('name')=='service_role'))")
+          EMAIL="skyprep-video-test-$(date +%s)@example.com"
+          PASSWORD="SkyPrep-Test-$(date +%s)-Aa1!"
+          USER_JSON=$(python3 -c "import json,sys; print(json.dumps({'email':sys.argv[1],'password':sys.argv[2],'email_confirm':True}))" "$EMAIL" "$PASSWORD")
+          curl -fsS -X POST "$SUPABASE_URL/auth/v1/admin/users" \
+            -H "apikey: $SERVICE_KEY" -H "Authorization: Bearer $SERVICE_KEY" \
+            -H "Content-Type: application/json" --data-binary "$USER_JSON" -o /tmp/user.json
+          USER_ID=$(python3 -c "import json; print(json.load(open('/tmp/user.json'))['id'])")
+          TOKEN_JSON=$(python3 -c "import json,sys; print(json.dumps({'email':sys.argv[1],'password':sys.argv[2]}))" "$EMAIL" "$PASSWORD")
+          curl -fsS -X POST "$SUPABASE_URL/auth/v1/token?grant_type=password" \
+            -H "apikey: $ANON_KEY" -H "Content-Type: application/json" \
+            --data-binary "$TOKEN_JSON" -o /tmp/token.json
+          ACCESS_TOKEN=$(python3 -c "import json; print(json.load(open('/tmp/token.json'))['access_token'])")
+          python3 - <<'PY'
+          import json
+          body = {
+            "model": "gemini-3.8-flash",
+            "videoUrl": "https://www.youtube.com/watch?v=MVfmFbrt_7o",
+            "videoFps": 0.1,
+            "videoLowResolution": True,
+            "timeoutMs": 120000,
+            "maxOutputTokens": 6144,
+            "temperature": 0.1,
+            "messages": [{
+              "role": "user",
+              "content": "Watch this YouTube review video and produce detailed study notes from the spoken content. Return only the notes."
+            }]
+          }
+          open('/tmp/body.json','w').write(json.dumps(body))
+          PY
+          curl -sS -X POST "$SUPABASE_URL/functions/v1/gemini-proxy" \
+            -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ACCESS_TOKEN" \
+            -H "Content-Type: application/json" --data-binary @/tmp/body.json \
+            -o /tmp/result.json -w 'status=%{http_code} time=%{time_total} size=%{size_download}\n'
+          python3 - <<'PY'
+          import json
+          d=json.load(open('/tmp/result.json'))
+          print('model=', d.get('model'))
+          print('error=', d.get('error'))
+          text=d.get('text') or ''
+          print('text_chars=', len(text))
+          print(text[:700])
+          PY
+          curl -sS -X DELETE "$SUPABASE_URL/auth/v1/admin/users/$USER_ID" \
+            -H "apikey: $SERVICE_KEY" -H "Authorization: Bearer $SERVICE_KEY" -o /dev/null
