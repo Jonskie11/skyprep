@@ -131,6 +131,7 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 
 ### v1.16.11 conversation note bubble (2026-12-18)
 - Release build `20261218m` is v1.16.11, Android versionCode 40, cache `skyprep-shell-v92` / `skychat-shell-v44`.
+- Release build `20261218n` is v1.16.12, Android versionCode 41, cache `skyprep-shell-v103` / `skychat-shell-v51`. Desktop builds are packaged as v1.16.12; the APK, web zip, and both Windows zips are published under tag `v1.16.12`.
 - Direct-chat notes render as a speech bubble above the avatar, using the same rounded bubble, sparkle icon, and twin-dot tail as the story note. The row gets extra top padding so the bubble never covers the avatar or name.
 
 ### Audio playback unlock and unsend (2026-12-18 hotfix)
