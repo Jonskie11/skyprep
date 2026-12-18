@@ -106,6 +106,12 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - The app is built with relative asset paths and a scope-aware service worker, so it works from the `/skyprep/` subpath. Keep `base: './'` and `start_url`/`scope` relative when rebuilding.
 - Google OAuth currently passes `redirect_to=https://sky-prep.github.io/skyprep/` through Supabase. If sign-in returns to the old work-1 host, add the Pages URL and `/skyprep/**` to Supabase Auth URL Configuration.
 
+### v1.16.5 packaging and two-way typing (2026-12-18)
+
+- `npm run build:supabase` now defaults `VITE_SKYCHAT_AUTH_URL` to `https://sky-prep.github.io/skyprep/skychat` so packaged Android and desktop builds always have an absolute Google sign-in origin; the previous build left it empty.
+- Typing uses the database-backed `conversation_members.typing_at` fallback plus a throttled broadcast. The indicator is pinned above the composer so it stays visible while scrolled.
+- Release build `20261218g` is v1.16.5, Android versionCode 34, cache `skyprep-shell-v86` / `skychat-shell-v39`. The APK and web zip are published under tag `v1.16.5`.
+
 ### Shared SkyChat sign-in (2026-12-17)
 
 - SkyPrep and SkyChat use the same Supabase project but originally used different Supabase storage keys (`skyprep.supabase` vs `skychat.supabase`), so opening SkyChat in its own tab looked signed out. SkyChat now uses `skyprep.supabase`, and its `App.jsx` bootstraps from `skyprep.skychat.session` when opened directly. The iframe handoff also passes the refresh token.

@@ -43,13 +43,13 @@ jobs:
           tag_name: ${{ steps.release.outputs.tag }}
           name: SkyPrep ${{ steps.release.outputs.version }}
           body: |
-            SkyPrep v${{ steps.release.outputs.version }} fixes timed exam answer tracking and question text clipping in flashcards.
+            SkyPrep v${{ steps.release.outputs.version }} was prepared by an AI agent (OpenHands) on behalf of the project owner.
 
-            - Timed exam answers are saved as they are chosen and restored before the countdown starts.
-            - Automatic submission uses the latest answers, so results reflect what was actually selected.
-            - Long flashcard questions and explanations wrap instead of clipping.
-            - SkyChat can be installed to a phone home screen again.
-            - The release workflow reads version and file names from `release.json`.
+            - Two-way typing indicators stay visible above the chat composer and heartbeat reliably.
+            - Chat keeps your reading position and shows a new-message pill instead of jumping.
+            - Note and story reactions/replies open in the direct conversation.
+            - The APK is rebuilt from the current web bundle with the correct Google sign-in origin baked in.
+            - The full SkyPrep study library, reviewer, timed exam, flashcards, devotionals, Bible reader, assistant, and SkyChat are included.
 
             The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
           files: |

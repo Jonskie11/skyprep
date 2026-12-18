@@ -13,6 +13,9 @@ const env = {
   VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '',
   VITE_SUPABASE_PUBLISHABLE_KEY:
     process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '',
+  // Packaged Android and desktop builds need an absolute auth origin baked in.
+  VITE_SKYCHAT_AUTH_URL:
+    process.env.VITE_SKYCHAT_AUTH_URL || 'https://sky-prep.github.io/skyprep/skychat',
 };
 
 if (!env.VITE_SUPABASE_URL || !env.VITE_SUPABASE_PUBLISHABLE_KEY) {
