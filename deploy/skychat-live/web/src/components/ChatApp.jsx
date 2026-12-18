@@ -1037,6 +1037,26 @@ export function ChatApp({ token, user, onUserChange }) {
   }, [conversations]);
 
   useEffect(() => {
+    if (!messages.length || !conversations.length) return;
+    const names = new Map();
+    for (const conversation of conversations) {
+      for (const member of conversation.members || []) {
+        if (member?.id) names.set(`${conversation.id}:${member.id}`, member.nickname || member.name || '');
+      }
+    }
+    setMessages((current) => {
+      let changed = false;
+      const next = current.map((message) => {
+        const name = names.get(`${message.conversationId}:${message.senderId}`);
+        if (!name || !message.sender || message.sender.name === name) return message;
+        changed = true;
+        return { ...message, sender: { ...message.sender, name } };
+      });
+      return changed ? next : current;
+    });
+  }, [conversations, messages.length]);
+
+  useEffect(() => {
     const socket = connectRealtime({ token, user });
     socketRef.current = socket;
 

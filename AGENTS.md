@@ -129,6 +129,10 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - Conversation summaries and hydrated messages resolve names as: local legacy alias -> viewer-private alias -> member's self nickname -> profile name. Typing indicators, group sender labels, reply previews, and incoming call names use the same resolution.
 - The nickname modal now has "Your name in this chat" and "What you call them here". Clearing both removes the stored names without touching the account nickname.
 
+### v1.16.10 live nickname refresh (2026-12-18)
+- Release build `20261218l` is v1.16.10, Android versionCode 39, cache `skyprep-shell-v91` / `skychat-shell-v43`.
+- A shared nickname change refreshes conversations through the `conversation_members` realtime event. ChatApp also re-applies the current conversation member names to loaded messages, so sender names in search/forward lists update without reopening the chat.
+
 ### v1.16.9 shared chat nicknames and compact notes (2026-12-18)
 
 - Release build `20261218k` is v1.16.9, Android versionCode 38, cache `skyprep-shell-v90` / `skychat-shell-v42`.
