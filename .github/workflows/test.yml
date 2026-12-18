@@ -24,5 +24,9 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Test SkyChat
+        working-directory: deploy/skychat-live/web
+        run: npm test
+
       - name: Build app
         run: npm run build

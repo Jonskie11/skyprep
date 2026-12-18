@@ -46,6 +46,10 @@ export function Onboarding() {
     setCustom('');
   };
 
+  const goHome = () => {
+    if (window.location.hash !== '#/') window.location.hash = '#/';
+  };
+
   const finish = () => {
     const existingNames = new Set(state.subjects.map((s) => s.name.toLowerCase()));
     const keepIds = state.subjects.filter((s) => selected.includes(s.name)).map((s) => s.id);
@@ -74,6 +78,7 @@ export function Onboarding() {
         dailyGoal,
       },
     });
+    goHome();
   };
 
   const skip = () => {
@@ -81,6 +86,7 @@ export function Onboarding() {
       type: 'profile',
       patch: { onboarded: true, name: name.trim() || 'Friend' },
     });
+    goHome();
   };
 
   const canContinue = step === 1 ? selected.length > 0 : true;

@@ -95,6 +95,12 @@ export function connectRealtime({ token = '', user = null } = {}) {
         });
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (payload) => {
+        if (payload.new.body !== payload.old.body || payload.new.edited_at !== payload.old.edited_at) {
+          emitLater(async () => {
+            const message = await fetchMessageById(payload.new.id);
+            if (message) emit('message:updated', message);
+          });
+        }
         emit('message:status', {
           conversationId: payload.new.conversation_id,
           deliveredAt: payload.new.delivered_at || null,

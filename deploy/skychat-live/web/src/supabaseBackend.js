@@ -172,6 +172,7 @@ async function hydrateMessages(client, rows) {
         : null,
       reactions: groupReactions(reactions.get(row.id) || [], profiles),
       createdAt: row.created_at,
+      editedAt: row.edited_at || null,
       deliveredAt: row.delivered_at || null,
       readAt: row.read_at || null,
       file,
@@ -492,6 +493,18 @@ async function apiMessages(method, conversationId, form) {
   return { message };
 }
 
+async function apiMessageEdit(id, body) {
+  const client = await clientOrThrow();
+  const nextBody = String(body?.body || '').trim();
+  if (!nextBody) fail('Write a message before saving.');
+  if (nextBody.length > 20000) fail('Keep the message under 20,000 characters.');
+  const { error } = await client.rpc('edit_message', { msg_id: id, new_body: nextBody });
+  if (error) throw new Error(error.message);
+  const message = await fetchMessageById(id);
+  if (!message) fail('That message was not found.', 404);
+  return { message };
+}
+
 async function apiMessageDelete(id) {
   const client = await clientOrThrow();
   const { data: message, error } = await client.from('messages').select('*').eq('id', id).maybeSingle();
@@ -665,6 +678,8 @@ export async function supabaseApi(path, options = {}) {
   if (match) return apiReaction(match[1], body);
   match = pathname.match(/^\/api\/messages\/([^/]+)\/forward$/);
   if (match) return apiForward(match[1], body);
+  match = pathname.match(/^\/api\/messages\/([^/]+)\/edit$/);
+  if (match && method === 'PATCH') return apiMessageEdit(match[1], body);
   match = pathname.match(/^\/api\/messages\/([^/]+)$/);
   if (match && method === 'DELETE') return apiMessageDelete(match[1]);
   match = pathname.match(/^\/api\/files\/([^/]+)$/);

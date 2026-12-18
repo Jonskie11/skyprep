@@ -56,6 +56,7 @@ import { clearSupabaseSession } from '../supabase.js';
 import { Avatar } from './Avatar.jsx';
 import { StoriesRail, StoryComposer, StoryViewer } from './Stories.jsx';
 import { decryptConversation, decryptFile, decryptMessage } from '../e2e.js';
+import { canEditMessage, messageEditRemaining } from '../messageEdit.js';
 import { PinLock } from './PinLock.jsx';
 import { clearTrustedDevice } from '../chatPin.js';
 import { ChatBackground, BACKGROUND_PRESETS } from './ChatBackground.jsx';
@@ -173,6 +174,14 @@ function cacheMessage(conversationId, message) {
   cacheMessages(conversationId, [...list, message]);
 }
 
+function updateCachedMessage(conversationId, message) {
+  if (!conversationId || !message?.id) return;
+  const key = `${MESSAGE_CACHE_PREFIX}${conversationId}`;
+  const cached = readCache(key);
+  if (!Array.isArray(cached)) return;
+  cacheMessages(conversationId, cached.map((item) => (item.id === message.id ? { ...item, ...message } : item)));
+}
+
 function removeCachedMessage(conversationId, messageId) {
   if (!conversationId || !messageId) return;
   const key = `${MESSAGE_CACHE_PREFIX}${conversationId}`;
@@ -237,6 +246,10 @@ export function ChatApp({ token, user, onUserChange }) {
   const [signingOut, setSigningOut] = useState(false);
   const [replyTo, setReplyTo] = useState(null);
   const [actionMessage, setActionMessage] = useState(null);
+  const [editingMessage, setEditingMessage] = useState(null);
+  const [editBody, setEditBody] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState('');
   const [customReactionOpen, setCustomReactionOpen] = useState(false);
   const [customReactionValue, setCustomReactionValue] = useState('');
   const [forwarding, setForwarding] = useState(null);
@@ -689,6 +702,16 @@ export function ChatApp({ token, user, onUserChange }) {
       }
       loadConversations();
     });
+    socket.on('message:updated', (message) => {
+      updateCachedMessage(message.conversationId, message);
+      if (message.conversationId === activeIdRef.current) {
+        setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, ...message } : item)));
+      }
+      if (actionMessageRef.current?.id === message.id) {
+        setActionMessage((current) => (current ? { ...current, ...message } : current));
+      }
+      loadConversations();
+    });
     socket.on('message:status', ({ conversationId, deliveredAt, readAt }) => {
       if (conversationId !== activeIdRef.current) return;
       setMessages((current) =>
@@ -981,6 +1004,55 @@ export function ChatApp({ token, user, onUserChange }) {
       playReactionPop();
     } catch (err) {
       showToast(err.message);
+    }
+  };
+
+  const startEditing = (message) => {
+    if (!canEditMessage(message, user.id)) {
+      showToast('You can only edit your own text messages within 10 minutes.');
+      return;
+    }
+    setEditingMessage(message);
+    setEditBody(message.body || '');
+    setEditError('');
+    setActionMessage(null);
+  };
+
+  const cancelEditing = () => {
+    if (editBusy) return;
+    setEditingMessage(null);
+    setEditBody('');
+    setEditError('');
+  };
+
+  const saveEditedMessage = async () => {
+    if (!editingMessage || editBusy) return;
+    const body = editBody.trim();
+    if (!body) {
+      setEditError('Write a message before saving.');
+      return;
+    }
+    if (body === editingMessage.body) {
+      cancelEditing();
+      return;
+    }
+    setEditBusy(true);
+    setEditError('');
+    try {
+      const result = await api(`/api/messages/${editingMessage.id}/edit`, {
+        method: 'PATCH',
+        body: { body },
+      });
+      updateCachedMessage(result.message.conversationId, result.message);
+      setMessages((current) => current.map((item) => (item.id === result.message.id ? { ...item, ...result.message } : item)));
+      setEditingMessage(null);
+      setEditBody('');
+      showToast('Message updated.');
+      loadConversations();
+    } catch (err) {
+      setEditError(err.message);
+    } finally {
+      setEditBusy(false);
     }
   };
 
@@ -2086,6 +2158,7 @@ export function ChatApp({ token, user, onUserChange }) {
                           {message.kind === 'text' && message.body && <p className="bubble-text">{message.body}</p>}
                           <span className="bubble-time">
                             {formatTime(message.createdAt)}
+                            {message.editedAt && <span className="edited-label" title={`Edited ${formatTime(message.editedAt)}`}>edited</span>}
                             {mine && (
                               <span className={`delivery-status ${delivery.toLowerCase()}`} title={delivery} aria-label={delivery}>
                                 {delivery === 'Sent' ? <Check size={12} /> : <CheckCheck size={12} />}
@@ -2454,6 +2527,9 @@ export function ChatApp({ token, user, onUserChange }) {
             </div>
             <div className="sheet-actions">
               <button type="button" onClick={() => { setReplyTo(actionMessage); setActionMessage(null); composerRef.current?.focus(); }}><Reply size={17} /> Reply</button>
+              {canEditMessage(actionMessage, user.id) && (
+                <button type="button" onClick={() => startEditing(actionMessage)} title={`Edit within ${Math.max(1, Math.ceil(messageEditRemaining(actionMessage, user.id) / 60000))} min`}><Pencil size={17} /> Edit</button>
+              )}
               <button type="button" onClick={() => toggleSaved(actionMessage)}><Bookmark size={17} /> {savedIds.includes(actionMessage.id) ? 'Saved' : 'Save'}</button>
               <button type="button" onClick={() => void copyMessage(actionMessage)}><Copy size={17} /> Copy</button>
               <button type="button" onClick={() => { setForwarding(actionMessage); setActionMessage(null); }}><Forward size={17} /> Forward</button>
@@ -2462,6 +2538,40 @@ export function ChatApp({ token, user, onUserChange }) {
                 <button type="button" className="danger-action" onClick={() => void unsendMessage(actionMessage)}><Trash2 size={17} /> Remove for everyone</button>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {editingMessage && (
+        <div className="modal-scrim" onMouseDown={cancelEditing}>
+          <div className="modal edit-message-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Edit message</h2>
+              <button type="button" className="icon-btn" aria-label="Close" onClick={cancelEditing} disabled={editBusy}><X size={18} /></button>
+            </div>
+            <form onSubmit={(event) => { event.preventDefault(); void saveEditedMessage(); }}>
+              <label className="field">
+                <span className="label">Message</span>
+                <textarea
+                  autoFocus
+                  className="input edit-message-textarea"
+                  value={editBody}
+                  onChange={(event) => setEditBody(event.target.value)}
+                  maxLength={20000}
+                  rows={4}
+                  disabled={editBusy}
+                />
+              </label>
+              <p className="edit-message-hint"><Pencil size={13} /> You can fix a typo for 10 minutes after sending.</p>
+              {editError && <p className="error-text">{editError}</p>}
+              <div className="edit-message-actions">
+                <button type="button" className="btn btn-ghost" onClick={cancelEditing} disabled={editBusy}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={editBusy || !editBody.trim() || editBody.trim() === editingMessage.body}>
+                  {editBusy ? <LoaderCircle size={16} className="spin" /> : <Save size={16} />}
+                  {editBusy ? 'Saving…' : 'Save changes'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -205,6 +205,11 @@ h1, h2, h3, p { margin-top: 0; }
 .delivery-status.delivered { color: #64748b; }
 .delivery-status.seen { color: #0284c7; }
 :root[data-theme="dark"] .delivery-status.seen { color: #7dd3fc; }
+.edited-label { font-size: 9px; font-style: italic; color: var(--muted); margin-left: 2px; }
+.edit-message-modal { width: min(460px, 100%); }
+.edit-message-textarea { min-height: 112px; resize: vertical; line-height: 1.5; }
+.edit-message-hint { display: flex; align-items: center; gap: 5px; margin: 8px 0 0; color: var(--muted); font-size: 11px; }
+.edit-message-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .typing-row { display: flex; align-items: flex-end; gap: 8px; padding: 2px 18px 10px; }
 .typing-bubble { display: flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; background: rgba(255,255,255,.86); padding: 9px 12px; box-shadow: 0 8px 18px -14px rgba(2,89,133,.4); }
 .typing-bubble i { width: 6px; height: 6px; border-radius: 50%; background: #38bdf8; animation: typingBounce 1.05s infinite ease-in-out; }
