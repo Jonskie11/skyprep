@@ -357,7 +357,18 @@ export async function uploadMaterial(file: File, sourceId: string): Promise<Clou
   return materialFromRow(data, await signedMaterial(client, data));
 }
 
-export async function migrateFilesToR2(): Promise<{ migrated: number; skipped: number; failed: number }> {
+let r2MigrationInFlight: Promise<{ migrated: number; skipped: number; failed: number }> | null = null;
+
+export function migrateFilesToR2(): Promise<{ migrated: number; skipped: number; failed: number }> {
+  if (!r2MigrationInFlight) {
+    r2MigrationInFlight = runR2Migration().finally(() => {
+      r2MigrationInFlight = null;
+    });
+  }
+  return r2MigrationInFlight;
+}
+
+async function runR2Migration(): Promise<{ migrated: number; skipped: number; failed: number }> {
   const { client, ownerId } = await studyClient();
   const jobs = new Map<string, { bucket: string; path: string; name: string; mime: string }>();
   const { data: materials } = await client
@@ -422,6 +433,28 @@ export async function migrateFilesToR2(): Promise<{ migrated: number; skipped: n
     }
   }
   return { migrated, skipped, failed };
+}
+
+export async function maybeMigrateFilesToR2(): Promise<void> {
+  const accountId = loadSession()?.user?.id;
+  if (!accountId || !navigator.onLine) return;
+  const key = `skyprep.r2-migrated.v1.${accountId}`;
+  try {
+    if (localStorage.getItem(key)) return;
+  } catch {
+    return;
+  }
+  try {
+    await migrateFilesToR2();
+  } catch {
+    // Keep the marker unset so the next visit retries.
+    return;
+  }
+  try {
+    localStorage.setItem(key, new Date().toISOString());
+  } catch {
+    // Storage can be unavailable in private windows; the next visit simply retries.
+  }
 }
 
 export async function listMaterials(): Promise<CloudMaterial[]> {

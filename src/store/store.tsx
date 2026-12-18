@@ -14,6 +14,7 @@ import {
 import { flushPendingAttempts, queueUnsyncedAttempts, type SyncStatus } from '../lib/sync';
 import {
   flushStudyDeletes,
+  maybeMigrateFilesToR2,
   pullAiConversations,
   pullQuestions,
   pullStudyDeletions,
@@ -656,6 +657,12 @@ export function AppProvider({ accountId, children }: { accountId: string; childr
     const timer = window.setTimeout(() => void syncStudyLibrary(), 900);
     return () => window.clearTimeout(timer);
   }, [ready, syncStudyLibrary]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const timer = window.setTimeout(() => void maybeMigrateFilesToR2(), 8000);
+    return () => window.clearTimeout(timer);
+  }, [ready, accountId]);
 
   useEffect(() => {
     if (!ready) return;
