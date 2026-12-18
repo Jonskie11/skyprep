@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/release.yml
+      - release.json
       - downloads/SkyPrep-*.apk
       - downloads/SkyPrep-Web-*.zip
   workflow_dispatch:
@@ -18,26 +19,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Read release manifest
+        id: release
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const release = JSON.parse(fs.readFileSync('release.json', 'utf8'));
+          for (const key of ['version', 'tag', 'build', 'apk', 'web']) {
+            if (!release[key]) throw new Error(`release.json is missing ${key}`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${release[key]}\n`);
+          }
+          NODE
+
       - name: Verify release assets
         run: |
           set -euo pipefail
-          ls -lh downloads/SkyPrep-20261218f.apk
-          ls -lh downloads/SkyPrep-Web-20261218f.zip
+          ls -lh "downloads/${{ steps.release.outputs.apk }}"
+          ls -lh "downloads/${{ steps.release.outputs.web }}"
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.16.4
-          name: SkyPrep v1.16.4
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: SkyPrep ${{ steps.release.outputs.version }}
           body: |
-            SkyPrep v1.16.4 fixes answer tracking in timed exams and question text clipping in flashcards.
+            SkyPrep v${{ steps.release.outputs.version }} fixes timed exam answer tracking and question text clipping in flashcards.
 
-            - Timed exam answers are now saved the moment you choose them, restored before the countdown starts, and used directly when you submit.
-            - Exam results now reliably show the choices you selected, even after a reload or auto-submit.
-            - Long flashcard questions, answers, and explanations now wrap instead of being cut off.
+            - Timed exam answers are saved as they are chosen and restored before the countdown starts.
+            - Automatic submission uses the latest answers, so results reflect what was actually selected.
+            - Long flashcard questions and explanations wrap instead of clipping.
+            - SkyChat can be installed to a phone home screen again.
+            - The release workflow reads version and file names from `release.json`.
 
             The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
           files: |
-            downloads/SkyPrep-20261218f.apk
-            downloads/SkyPrep-Web-20261218f.zip
+            downloads/${{ steps.release.outputs.apk }}
+            downloads/${{ steps.release.outputs.web }}
           fail_on_unmatched_files: true
