@@ -27,4 +27,5 @@ const leftover = html.match(/\{\{[a-zA-Z0-9]+\}\}/);
 if (leftover) throw new Error(`downloads template has an unknown placeholder: ${leftover[0]}`);
 
 fs.writeFileSync(path.join(root, 'public/downloads/index.html'), html);
+fs.writeFileSync(path.join(root, 'public/release.json'), `${JSON.stringify(release, null, 2)}\n`);
 console.log(`Rendered downloads page for v${release.version} (${release.build}).`);

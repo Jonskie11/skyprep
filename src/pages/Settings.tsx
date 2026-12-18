@@ -99,6 +99,12 @@ export function Settings() {
   const session = loadSession();
   const account = session?.user;
   const [syncingNow, setSyncingNow] = useState(false);
+  const [releaseInfo, setReleaseInfo] = useState<{
+    apk?: string;
+    desktopVersion?: string;
+    desktopWin64?: string;
+    desktopWin32?: string;
+  }>({});
   const nativeApp = Capacitor.isNativePlatform();
   const importInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(state.profile.name);
@@ -121,6 +127,21 @@ export function Settings() {
   const [testingTts, setTestingTts] = useState(false);
   const [ttsTest, setTtsTest] = useState<{ tone: 'good' | 'bad'; message: string } | null>(null);
   const [ttsProgress, setTtsProgress] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    fetch('./release.json', { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => { if (live && data) setReleaseInfo(data); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
+
+  const desktopDownload = (file?: string) => (
+    file && releaseInfo.desktopVersion
+      ? `https://github.com/Sky-Prep/skyprep/releases/download/v${releaseInfo.desktopVersion}/${file}`
+      : './downloads/'
+  );
 
   const updateTts = (patch: Partial<TtsSettings>) => {
     const next = { ...tts, ...patch };
@@ -508,7 +529,7 @@ export function Settings() {
             <p className="small muted" style={{ margin: 0 }}>
               Install the Android app to test SkyPrep and SkyChat on your phone. It uses the same account and connects to the same SkyChat server.
             </p>
-            <a className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} href="./downloads/SkyPrep-20261218a.apk" download="SkyPrep-20261218a.apk">
+            <a className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} href={`./downloads/${releaseInfo.apk || ''}`} download={releaseInfo.apk || undefined}>
               <Download size={14} /> Download APK
             </a>
             <span className="tiny muted">Android may ask you to allow installs from this browser. The APK is a debug build for testing.</span>
@@ -521,10 +542,10 @@ export function Settings() {
               A portable Windows 10/11 desktop build. Unzip the folder, keep all files together, and run SkyPrep.exe.
             </p>
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <a className="btn btn-primary btn-sm" href="./downloads/">
+              <a className="btn btn-primary btn-sm" href={desktopDownload(releaseInfo.desktopWin64)}>
                 <Download size={14} /> Download 64-bit ZIP
               </a>
-              <a className="btn btn-soft btn-sm" href="./downloads/">
+              <a className="btn btn-soft btn-sm" href={desktopDownload(releaseInfo.desktopWin32)}>
                 <Download size={14} /> 32-bit ZIP
               </a>
             </div>

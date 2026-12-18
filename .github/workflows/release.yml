@@ -45,6 +45,7 @@ jobs:
           body: |
             SkyPrep v${{ steps.release.outputs.version }} was prepared by an AI agent (OpenHands) on behalf of the project owner.
 
+            - Settings now reads `release.json` for APK and Windows download links, so the buttons no longer point at older builds.
             - Two-way typing indicators stay visible above the chat composer and heartbeat reliably.
             - Chat keeps your reading position and shows a new-message pill instead of jumping.
             - Note and story reactions/replies open in the direct conversation.
