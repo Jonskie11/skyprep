@@ -1,4 +1,4 @@
-name: Gemini video model budget matrix
+name: Gemini video client payload
 
 on:
   push:
@@ -8,18 +8,23 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
-      - name: Probe models and budgets
+      - name: Exact client payload at two budgets
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 - <<'PY'
           import json, os, subprocess
-          prompt = "Watch this YouTube review video and produce detailed study notes from the spoken content. Return only the notes."
-          for model in ['gemini-3.5-flash-lite','gemini-3.5-flash','gemini-3.7-flash']:
-              for budget in [1024, 1536, 2048]:
+          system = "You are a careful lecture transcriber and study assistant."
+          prompt = ("Watch this YouTube review or discussion video and produce detailed study notes from the spoken content. "
+                    "Preserve definitions, names, theories, examples, numbers, and distinctions that a board exam could test. "
+                    "Use clear section headings and timestamps when possible. Keep it complete but concise; aim for under 4,000 words. "
+                    "If the video has no spoken content, say so. Return only the notes, with no preamble.")
+          for budget in [2048, 1024]:
+              for attempt in range(3):
                   body = {
+                    "systemInstruction": {"parts": [{"text": system}]},
                     "contents": [{
                       "role": "user",
                       "parts": [
@@ -38,7 +43,7 @@ jobs:
                   r = subprocess.run([
                       "curl", "-sS", "-L", "--max-time", "35",
                       "-X", "POST",
-                      f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={os.environ['GEMINI_API_KEY']}",
+                      f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={os.environ['GEMINI_API_KEY']}",
                       "-H", "Content-Type: application/json",
                       "--data-binary", "@/tmp/body.json",
                       "-o", "/tmp/out.json", "-w", "%{http_code} %{time_total}",
@@ -48,5 +53,5 @@ jobs:
                   except Exception: data={}
                   text=''.join(p.get('text','') for c in data.get('candidates',[]) for p in c.get('content',{}).get('parts',[]))
                   err=data.get('error',{}).get('message','')
-                  print(model, budget, r.stdout.strip(), 'text=', len(text), 'err=', err[:90])
+                  print(budget, attempt, r.stdout.strip(), 'text=', len(text), 'err=', err[:90])
           PY
