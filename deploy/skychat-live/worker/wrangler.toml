@@ -2,3 +2,7 @@ name = "skyprep-turn"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "skyprep-files"

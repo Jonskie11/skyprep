@@ -212,3 +212,11 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 ### Saved message removal (2026-12-18)
 
 - SkyChat bookmarks are stored per conversation as `skychat.saved.<conversationId>` in local storage. The Saved messages modal now has a per-item unsave button and a `Clear all` action, so a bookmark can be removed even when the original message is outside the 500-message load window or has been deleted. Helpers live in `deploy/skychat-live/web/src/savedMessages.js`; keep them pure so the removal behavior stays testable.
+
+### Cloudflare R2 uploads (2026-12-18)
+
+- Uploaded reviewer files, chat attachments, and story media go to the `skyprep-files` R2 bucket through the `skyprep-turn` Worker (`/storage/upload`, `/storage/sign`, `/storage/file`, `/storage/delete`). Supabase keeps auth, Postgres, Realtime, and the `files` / `study_materials` metadata rows.
+- The Worker authorizes uploads and signed URLs with the caller's Supabase access token. Study/story paths must start with the user's ID; chat paths are authorized through `conversation_members`; story reads also check the `stories` RLS row. Signed media URLs are HMAC-protected and expire after one hour.
+- `VITE_R2_URL` defaults to `https://skyprep-turn.skyprep-turn.workers.dev`. Keep the Worker name because SkyChat's `VITE_TURN_API` is derived from the same origin.
+- Both clients try R2 first and fall back to Supabase Storage for files uploaded before the migration. Settings → Data & backup → **Move files to R2** copies the signed-in user's old study and chat files to R2 and removes the old Supabase objects.
+- Worker request bodies are capped at 100 MB, and `MAX_FILE_MB` is 100 MB to match. R2 object keys are `<bucket>/<path>`; keep them stable so the fallback and migration can find existing files.

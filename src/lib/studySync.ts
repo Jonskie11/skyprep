@@ -1,6 +1,7 @@
 import type { AiConversation, Question, Subject } from '../types';
 import { loadSession } from './skychat';
 import { getSupabase, setSessionTokens, tokenClient, tokenUserId } from './supabase';
+import { deleteR2Object, signR2Url, uploadToR2 } from './r2';
 import {
   clearDriveOAuthSession,
   driveMaterialLinks,
@@ -198,6 +199,8 @@ async function signedMaterial(client: ReturnType<typeof tokenClient>, row: Recor
   const bucket = String(row.bucket || 'study-materials');
   const path = String(row.path || '');
   if (!path) return '';
+  const r2 = await signR2Url(bucket, path);
+  if (r2) return r2;
   const { data } = await client.storage.from(bucket).createSignedUrl(path, 60 * 60);
   return data?.signedUrl || '';
 }
@@ -321,11 +324,17 @@ export async function uploadMaterial(file: File, sourceId: string): Promise<Clou
   const id = crypto.randomUUID();
   const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100) || 'study-material';
   const path = `${ownerId}/${id}/${safe}`;
-  const { error: uploadError } = await client.storage.from('study-materials').upload(path, file, {
-    contentType: file.type || 'application/octet-stream',
-    upsert: false,
-  });
-  if (uploadError) throw new Error(uploadError.message);
+  let storedInR2 = false;
+  try {
+    await uploadToR2(file, 'study-materials', path);
+    storedInR2 = true;
+  } catch {
+    const { error: uploadError } = await client.storage.from('study-materials').upload(path, file, {
+      contentType: file.type || 'application/octet-stream',
+      upsert: false,
+    });
+    if (uploadError) throw new Error(uploadError.message);
+  }
   const { data, error } = await client
     .from('study_materials')
     .insert({
@@ -341,10 +350,78 @@ export async function uploadMaterial(file: File, sourceId: string): Promise<Clou
     .select('*')
     .single();
   if (error) {
-    await client.storage.from('study-materials').remove([path]);
+    if (storedInR2) await deleteR2Object('study-materials', path);
+    else await client.storage.from('study-materials').remove([path]);
     throw new Error(error.message);
   }
   return materialFromRow(data, await signedMaterial(client, data));
+}
+
+export async function migrateFilesToR2(): Promise<{ migrated: number; skipped: number; failed: number }> {
+  const { client, ownerId } = await studyClient();
+  const jobs = new Map<string, { bucket: string; path: string; name: string; mime: string }>();
+  const { data: materials } = await client
+    .from('study_materials')
+    .select('*')
+    .eq('owner_id', ownerId);
+  for (const row of materials || []) {
+    const bucket = String(row.bucket || 'study-materials');
+    const path = String(row.path || '');
+    if (!path) continue;
+    jobs.set(`${bucket}/${path}`, {
+      bucket,
+      path,
+      name: String(row.original_name || 'study-material'),
+      mime: String(row.mime || 'application/octet-stream'),
+    });
+  }
+  const { data: files } = await client.from('files').select('*').eq('owner_id', ownerId);
+  for (const row of files || []) {
+    const bucket = String(row.bucket || '');
+    const path = String(row.path || '');
+    if (!path) continue;
+    jobs.set(`${bucket}/${path}`, {
+      bucket,
+      path,
+      name: String(row.original_name || 'file'),
+      mime: String(row.mime || 'application/octet-stream'),
+    });
+  }
+
+  let migrated = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (const job of jobs.values()) {
+    if (!['study-materials', 'chat-files', 'story-media'].includes(job.bucket)) {
+      skipped += 1;
+      continue;
+    }
+    if (await signR2Url(job.bucket, job.path)) {
+      skipped += 1;
+      continue;
+    }
+    const { data: signed } = await client.storage.from(job.bucket).createSignedUrl(job.path, 10 * 60);
+    if (!signed?.signedUrl) {
+      failed += 1;
+      continue;
+    }
+    try {
+      const response = await fetch(signed.signedUrl);
+      if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+      const blob = await response.blob();
+      const file = new File([blob], job.name, { type: job.mime || blob.type || 'application/octet-stream' });
+      await uploadToR2(file, job.bucket, job.path);
+      try {
+        await client.storage.from(job.bucket).remove([job.path]);
+      } catch {
+        // The R2 copy is live; an old Supabase object can be cleaned up later.
+      }
+      migrated += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return { migrated, skipped, failed };
 }
 
 export async function listMaterials(): Promise<CloudMaterial[]> {

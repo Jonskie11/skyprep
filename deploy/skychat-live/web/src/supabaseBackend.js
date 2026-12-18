@@ -1,4 +1,5 @@
 import { currentUser, getRequestClient } from './supabase.js';
+import { deleteR2, signR2, uploadR2 } from './r2.js';
 
 const URL_CACHE = new Map();
 
@@ -84,6 +85,11 @@ async function signedUrl(client, file) {
   const key = `${file.bucket}/${file.path}`;
   const cached = URL_CACHE.get(key);
   if (cached && cached.expires > Date.now() + 60_000) return cached.url;
+  const r2 = await signR2(file.bucket, file.path);
+  if (r2) {
+    URL_CACHE.set(key, { url: r2, expires: Date.now() + 55 * 60 * 1000 });
+    return r2;
+  }
   const { data, error } = await client.storage.from(file.bucket).createSignedUrl(file.path, 60 * 60);
   if (error || !data?.signedUrl) return '';
   URL_CACHE.set(key, { url: data.signedUrl, expires: Date.now() + 55 * 60 * 1000 });
@@ -433,13 +439,29 @@ async function conversationSummaries(client, onlyId = '') {
   return result;
 }
 
+async function removeStoredFile(client, file) {
+  if (!file?.bucket || !file?.path) return;
+  await deleteR2(file.bucket, file.path);
+  try {
+    await client.storage.from(file.bucket).remove([file.path]);
+  } catch {
+    // R2 deletion is already attempted; Supabase is only a legacy fallback.
+  }
+}
+
 async function uploadFile(client, ownerId, bucket, path, file) {
   if (!file || typeof file === 'string') return null;
-  const { error } = await client.storage.from(bucket).upload(path, file, {
-    contentType: file.type || 'application/octet-stream',
-    upsert: false,
-  });
-  if (error) throw new Error(error.message);
+  let storedInR2 = false;
+  try {
+    await uploadR2(file, bucket, path);
+    storedInR2 = true;
+  } catch {
+    const { error } = await client.storage.from(bucket).upload(path, file, {
+      contentType: file.type || 'application/octet-stream',
+      upsert: false,
+    });
+    if (error) throw new Error(error.message);
+  }
   const row = {
     owner_id: ownerId,
     bucket,
@@ -450,7 +472,10 @@ async function uploadFile(client, ownerId, bucket, path, file) {
   };
   const { data, error: insertError } = await client.from('files').insert(row).select('*').single();
   if (insertError) {
-    try { await client.storage.from(bucket).remove([path]); } catch { /* best effort */ }
+    if (storedInR2) await deleteR2(bucket, path);
+    else {
+      try { await client.storage.from(bucket).remove([path]); } catch { /* best effort */ }
+    }
     throw new Error(insertError.message);
   }
   return data;
@@ -724,7 +749,7 @@ async function apiStories(method, id, form) {
     if (story.file_id) {
       const { data: file } = await client.from('files').select('*').eq('id', story.file_id).maybeSingle();
       if (file) {
-        try { await client.storage.from(file.bucket).remove([file.path]); } catch { /* best effort */ }
+        await removeStoredFile(client, file);
         try { await client.from('files').delete().eq('id', file.id); } catch { /* best effort */ }
       }
     }
@@ -749,7 +774,7 @@ async function apiStories(method, id, form) {
     .single();
   if (error) {
     if (fileRow) {
-      try { await client.storage.from(fileRow.bucket).remove([fileRow.path]); } catch { /* best effort */ }
+      await removeStoredFile(client, fileRow);
       try { await client.from('files').delete().eq('id', fileRow.id); } catch { /* best effort */ }
     }
     throw new Error(error.message);
@@ -1127,7 +1152,7 @@ async function apiMessages(method, conversationId, form) {
     .single();
   if (error) {
     if (fileRow) {
-      try { await client.storage.from(fileRow.bucket).remove([fileRow.path]); } catch { /* best effort */ }
+      await removeStoredFile(client, fileRow);
       try { await client.from('files').delete().eq('id', fileRow.id); } catch { /* best effort */ }
     }
     throw new Error(error.message);
@@ -1167,7 +1192,7 @@ async function apiMessageDelete(id) {
       if (file) {
         const { count } = await client.from('messages').select('id', { count: 'exact', head: true }).eq('file_id', file.id);
         if (!count) {
-          try { await client.storage.from(file.bucket).remove([file.path]); } catch { /* best effort */ }
+          await removeStoredFile(client, file);
           try { await client.from('files').delete().eq('id', file.id); } catch { /* best effort */ }
         }
       }
@@ -1239,7 +1264,7 @@ async function apiForward(messageId, body) {
       .single();
     if (insertError) {
       if (fileRow) {
-        try { await client.storage.from(fileRow.bucket).remove([fileRow.path]); } catch { /* best effort */ }
+        await removeStoredFile(client, fileRow);
         try { await client.from('files').delete().eq('id', fileRow.id); } catch { /* best effort */ }
       }
       continue;
@@ -1352,7 +1377,7 @@ export async function supabaseApi(path, options = {}) {
       const { count } = await client.from('messages').select('id', { count: 'exact', head: true }).eq('file_id', fileId);
       if (count && count > 1) continue;
       try {
-        await client.storage.from(file.bucket).remove([file.path]);
+        await removeStoredFile(client, file);
         await client.from('files').delete().eq('id', fileId);
       } catch {
         // Leave the file row if storage cleanup fails.

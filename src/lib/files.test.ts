@@ -42,11 +42,11 @@ describe('normalizeImportedQuestions', () => {
 });
 
 describe('file size limit', () => {
-  it('allows files up to 500 MB', async () => {
-    expect(MAX_FILE_MB).toBe(500);
+  it('allows files up to 100 MB', async () => {
+    expect(MAX_FILE_MB).toBe(100);
     const file = new File(['x'], 'too-big.pdf', { type: 'application/pdf' });
     Object.defineProperty(file, 'size', { value: MAX_FILE_MB * 1024 * 1024 + 1 });
-    await expect(parseFile(file)).rejects.toThrow(/500 MB/);
+    await expect(parseFile(file)).rejects.toThrow(/100 MB/);
   });
 });
 

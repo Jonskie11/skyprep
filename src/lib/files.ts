@@ -21,7 +21,7 @@ export interface ParsedFile {
   warning?: string;
 }
 
-export const MAX_FILE_MB = 500;
+export const MAX_FILE_MB = 100;
 const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
 
 function baseTitle(name: string | null | undefined): string {

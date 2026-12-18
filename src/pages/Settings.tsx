@@ -48,6 +48,7 @@ import {
 } from '../lib/ai';
 import { setLocalAiProgressListener } from '../lib/localAi';
 import { SUPABASE_READY } from '../lib/supabase';
+import { migrateFilesToR2 } from '../lib/studySync';
 import {
   BUILTIN_VOICES,
   DEFAULT_CLONE_URL,
@@ -117,6 +118,11 @@ export function Settings() {
   const [passingScore, setPassingScore] = useState(state.profile.passingScore);
   const [confirm, setConfirm] = useState<'progress' | 'all' | null>(null);
   const [importError, setImportError] = useState('');
+  const [r2Migration, setR2Migration] = useState<{
+    busy: boolean;
+    result?: { migrated: number; skipped: number; failed: number };
+    error?: string;
+  }>({ busy: false });
   const [testingAi, setTestingAi] = useState(false);
   const [refreshingModels, setRefreshingModels] = useState(false);
   const [customModelMode, setCustomModelMode] = useState(false);
@@ -1119,9 +1125,10 @@ export function Settings() {
         <div className="banner good" style={{ alignItems: 'flex-start' }}>
           <ShieldCheck size={17} />
           <div>
-            <strong>Private by design.</strong> Your notes, questions, and progress live in this browser’s storage.
-            Nothing is uploaded to a server. SkyPrep also caches itself after the first visit so you can keep reviewing
-            offline. Export a backup before clearing your browser data or switching devices.
+            <strong>Local-first, cloud-synced.</strong> Your notes, questions, and progress are saved in this browser
+            first. When you are signed in, study data syncs to your account and uploaded files go to Cloudflare R2.
+            SkyPrep also caches itself after the first visit so you can keep reviewing offline. Export a backup before
+            clearing your browser data or switching devices.
           </div>
         </div>
         <div className="row row-wrap gap-12">
@@ -1163,6 +1170,49 @@ export function Settings() {
           <span className="tiny muted">JSON backup · sources, questions, progress, and favorites</span>
         </div>
         {importError && <div className="error-text">{importError}</div>}
+        <div className="divider" />
+        <div className="row between row-wrap gap-12">
+          <div>
+            <div className="small strong">Move old files to Cloudflare R2</div>
+            <div className="tiny muted">
+              New uploads already use R2. This copies older reviewer and chat files out of Supabase, then removes the
+              old copies.
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-soft"
+            disabled={r2Migration.busy || !session}
+            onClick={async () => {
+              setR2Migration({ busy: true });
+              try {
+                const result = await migrateFilesToR2();
+                setR2Migration({ busy: false, result });
+                toast({
+                  title: 'R2 migration finished',
+                  message: `${result.migrated} moved · ${result.skipped} already there · ${result.failed} failed`,
+                  tone: result.failed ? 'bad' : 'good',
+                });
+              } catch (err) {
+                const message = err instanceof Error ? err.message : 'The files could not be moved.';
+                setR2Migration({ busy: false, error: message });
+                toast({ title: 'R2 migration failed', message, tone: 'bad' });
+              }
+            }}
+          >
+            <Cloud size={15} /> {r2Migration.busy ? 'Moving…' : 'Move files to R2'}
+          </button>
+        </div>
+        {r2Migration.result && (
+          <div className={`banner ${r2Migration.result.failed ? 'warn' : 'good'}`}>
+            <Cloud size={16} />
+            <span>
+              {r2Migration.result.migrated} moved · {r2Migration.result.skipped} already in R2 ·{' '}
+              {r2Migration.result.failed} failed
+            </span>
+          </div>
+        )}
+        {r2Migration.error && <div className="error-text">{r2Migration.error}</div>}
       </div>
 
       <div className="card card-pad stack stack-4">
