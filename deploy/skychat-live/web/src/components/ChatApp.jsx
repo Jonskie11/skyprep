@@ -3501,7 +3501,7 @@ export function ChatApp({ token, user, onUserChange }) {
           {list.map((conversation) => (
             <div
               key={conversation.id}
-              className={`conversation-row ${conversation.id === activeId ? 'active' : ''}`}
+              className={`conversation-row ${conversation.kind !== 'group' && conversation.peer?.note ? 'has-note' : ''} ${conversation.id === activeId ? 'active' : ''}`}
             >
               <div className="conversation-open">
                 <div className="conversation-avatar-wrap">
@@ -3527,6 +3527,14 @@ export function ChatApp({ token, user, onUserChange }) {
                   {conversation.kind !== 'group' && isActiveNow(conversation.peer?.lastSeenAt) && (
                     <span className="presence-dot" title="Active now" aria-label="Active now" />
                   )}
+                  {conversation.kind !== 'group' && conversation.peer?.note && (
+                    <NoteCloud
+                      className="conversation-note-cloud"
+                      note={conversation.peer.note}
+                      label={`${displayName(conversation)}'s note`}
+                      onClick={() => setNoteSheetId(conversation.peer.id)}
+                    />
+                  )}
                 </div>
                 <button
                   type="button"
@@ -3541,9 +3549,6 @@ export function ChatApp({ token, user, onUserChange }) {
                       </strong>
                       <small>{conversation.lastMessage ? formatTime(conversation.lastMessage.createdAt) : ''}</small>
                     </span>
-                    {conversation.kind !== 'group' && conversation.peer?.note && (
-                      <NoteCloud className="conversation-note-cloud" note={conversation.peer.note} />
-                    )}
                     <span className="conversation-last">{conversation.blocked ? 'Blocked contact' : latestBody(conversation)}</span>
                   </span>
                 </button>
