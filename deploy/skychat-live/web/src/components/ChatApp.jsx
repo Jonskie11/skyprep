@@ -8,6 +8,7 @@ import {
   Bell,
   BellOff,
   Bookmark,
+  BookmarkMinus,
   Camera,
   Check,
   CheckCheck,
@@ -85,6 +86,7 @@ import { playChatChime, playReactionPop, playTypingTone, startRingtone, stopRing
 import { isActiveNow, presenceLabel, usePresenceClock } from '../presence.js';
 import { APP_THEMES, applyAppTheme, readAppTheme, saveAppTheme } from '../themes.js';
 import { relayUrlFor, trustedRelayUrl } from '../relay.js';
+import { missingSavedIds, removeSavedId, savedMessagesFor, toggleSavedId } from '../savedMessages.js';
 import {
   BuddyQrPanel,
   ContactCard,
@@ -2096,15 +2098,31 @@ export function ChatApp({ token, user, onUserChange }) {
     }
   };
 
+  const persistSavedIds = (next) => {
+    storage.setItem(`skychat.saved.${activeId}`, JSON.stringify(next));
+    setSavedIds(next);
+  };
+
   const toggleSaved = (message) => {
     setSavedIds((current) => {
-      const next = current.includes(message.id)
-        ? current.filter((id) => id !== message.id)
-        : [...current, message.id];
+      const next = toggleSavedId(current, message.id);
       storage.setItem(`skychat.saved.${activeId}`, JSON.stringify(next));
       return next;
     });
     setActionMessage(null);
+  };
+
+  const unsaveMessage = (messageId) => {
+    setSavedIds((current) => {
+      const next = removeSavedId(current, messageId);
+      storage.setItem(`skychat.saved.${activeId}`, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const clearSavedMessages = () => {
+    persistSavedIds([]);
+    showToast('Saved messages cleared.');
   };
 
   const toggleMuted = (conversationId) => {
@@ -3405,7 +3423,8 @@ export function ChatApp({ token, user, onUserChange }) {
         message.meta?.devotion?.text,
       ].filter(Boolean).join(' ').toLowerCase().includes(searchQuery))
     : shownMessages;
-  const savedMessages = messages.filter((message) => savedIds.includes(message.id));
+  const savedMessages = savedMessagesFor(savedIds, messages);
+  const unavailableSavedIds = loadingMessages ? [] : missingSavedIds(savedIds, messages);
   const sharedMedia = messages.filter((message) => message.file && message.kind !== 'voice');
 
   const callOverlay = call && !callMinimized ? (
@@ -4998,25 +5017,65 @@ export function ChatApp({ token, user, onUserChange }) {
                 <span className="eyebrow">Saved messages</span>
                 <h2>Your bookmarks</h2>
               </div>
-              <button type="button" className="icon-btn" onClick={() => setSavedOpen(false)}><X size={18} /></button>
+              <div className="saved-head-actions">
+                {savedIds.length > 0 && (
+                  <button type="button" className="saved-clear" onClick={clearSavedMessages}>Clear all</button>
+                )}
+                <button type="button" className="icon-btn" onClick={() => setSavedOpen(false)}><X size={18} /></button>
+              </div>
             </div>
-            {savedMessages.length === 0 ? (
+            {savedIds.length === 0 ? (
               <p className="tiny muted">Tap the bookmark on any message to keep it here.</p>
             ) : (
               <div className="saved-list">
+                {loadingMessages && savedMessages.length === 0 && (
+                  <p className="tiny muted">Loading saved messages…</p>
+                )}
                 {savedMessages.map((message) => (
-                  <button
-                    key={message.id}
-                    type="button"
-                    className="saved-item"
-                    onClick={() => {
-                      setSavedOpen(false);
-                      document.getElementById(`message-${message.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    }}
-                  >
-                    <strong>{message.senderId === user.id ? 'You' : message.sender?.name || 'Study buddy'}</strong>
-                    <span>{message.body || message.file?.name || (message.kind === 'devotion' ? 'A shared devotion' : 'A study buddy card')}</span>
-                  </button>
+                  <div key={message.id} className="saved-item">
+                    <button
+                      type="button"
+                      className="saved-item-open"
+                      onClick={() => {
+                        const node = document.getElementById(`message-${message.id}`);
+                        if (!node) {
+                          showToast('That message is not loaded. Unsave it with the bookmark button.');
+                          return;
+                        }
+                        setSavedOpen(false);
+                        node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }}
+                    >
+                      <strong>{message.senderId === user.id ? 'You' : message.sender?.name || 'Study buddy'}</strong>
+                      <span>{message.body || message.file?.name || (message.kind === 'devotion' ? 'A shared devotion' : 'A study buddy card')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="saved-item-remove"
+                      onClick={() => unsaveMessage(message.id)}
+                      aria-label="Unsave message"
+                      title="Unsave"
+                    >
+                      <BookmarkMinus size={15} />
+                    </button>
+                  </div>
+                ))}
+                {unavailableSavedIds.map((id) => (
+                  <div key={id} className="saved-item saved-item-missing">
+                    <div className="saved-item-open">
+                      <strong>Saved message</strong>
+                      <span>This message is no longer available.</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="saved-item-remove"
+                      onClick={() => unsaveMessage(id)}
+                      aria-label="Remove unavailable saved message"
+                      title="Unsave"
+                    >
+                      <BookmarkMinus size={15} />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}

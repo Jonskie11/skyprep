@@ -970,11 +970,19 @@ body { overflow: hidden; }
 
 /* Saved messages */
 .saved-modal { width: min(460px, 100%); max-height: min(78vh, 620px); display: flex; flex-direction: column; }
+.saved-head-actions { display: flex; align-items: center; gap: 6px; }
+.saved-clear { border: 0; background: transparent; color: var(--sky-700); font: inherit; font-size: 11px; font-weight: 700; padding: 6px 8px; border-radius: 8px; }
+.saved-clear:hover { background: color-mix(in srgb, var(--sky-500) 12%, transparent); }
 .saved-list { display: grid; gap: 7px; overflow-y: auto; padding-right: 2px; }
-.saved-item { width: 100%; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,0.72); padding: 9px 10px; text-align: left; display: flex; flex-direction: column; gap: 3px; }
+.saved-item { width: 100%; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,0.72); padding: 4px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; }
 .saved-item:hover { background: #fff; border-color: var(--sky-300); }
+.saved-item-open { border: 0; background: transparent; color: inherit; font: inherit; min-width: 0; padding: 5px 6px; text-align: left; display: flex; flex-direction: column; gap: 3px; }
+button.saved-item-open { cursor: pointer; }
 .saved-item strong { font-size: 10px; color: var(--sky-700); text-transform: uppercase; letter-spacing: .08em; }
 .saved-item span { font-size: 12px; color: var(--ink-soft); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.saved-item-remove { width: 30px; height: 30px; border: 0; border-radius: 8px; display: grid; place-items: center; background: transparent; color: var(--muted); flex: none; }
+.saved-item-remove:hover { background: color-mix(in srgb, var(--sky-500) 14%, transparent); color: var(--sky-700); }
+.saved-item-missing .saved-item-open { opacity: .7; }
 :root[data-theme="dark"] .thread-search { background: rgba(9, 34, 52, .8); }
 :root[data-theme="dark"] .saved-item { background: rgba(9, 34, 52, .72); }
 :root[data-theme="dark"] .saved-item:hover { background: #0d2a3f; }
