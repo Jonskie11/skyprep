@@ -356,7 +356,6 @@ export function ChatApp({ token, user, onUserChange }) {
   const [storyView, setStoryView] = useState(null);
   const [call, setCall] = useState(null);
   const [callMinimized, setCallMinimized] = useState(false);
-  const [backupCall, setBackupCall] = useState('');
   const [embeddedActive, setEmbeddedActive] = useState(!embedded);
   const [cameras, setCameras] = useState([]);
   const [muted, setMuted] = useState(false);
@@ -1254,8 +1253,21 @@ export function ChatApp({ token, user, onUserChange }) {
         return;
       }
       if (current) {
-        socket.emit('call:end', { conversationId: payload.conversationId });
-        return;
+        const sameCaller = current.conversationId === payload.conversationId
+          && current.callerId === payload.from?.id
+          && Boolean(current.group) === Boolean(payload.group);
+        const sameCall = sameCaller && (
+          (payload.callId && current.callId === payload.callId)
+          || (!payload.callId && current.status !== 'outgoing')
+        );
+        if (sameCall && current.status !== 'failed') return;
+        if (current.status === 'failed'
+          || (current.status === 'incoming' && Date.now() - (current.startedAt || 0) > 90000)) {
+          cleanupCall(false, 'failed');
+        } else {
+          socket.emit('call:end', { conversationId: payload.conversationId });
+          return;
+        }
       }
       const conversation = conversationsRef.current.find((item) => item.id === payload.conversationId);
       const caller = conversation?.members?.find((member) => member.id === payload.from?.id);
@@ -1279,7 +1291,6 @@ export function ChatApp({ token, user, onUserChange }) {
         members: payload.members || [],
         conversationId: payload.conversationId,
         sdp: payload.sdp,
-        backupUrl: payload.backupUrl || backupUrlFor(payload.conversationId),
         remoteStreams: {},
         startedAt: Date.now(),
         connectedAt: null,
@@ -1376,12 +1387,6 @@ export function ChatApp({ token, user, onUserChange }) {
       } catch {
         // A stale candidate can arrive after the call ends.
       }
-    });
-    socket.on('call:backup', (payload) => {
-      const current = callRef.current;
-      if (!current || payload?.conversationId !== current.conversationId || !payload?.url) return;
-      setBackupCall(payload.url);
-      showToast('Your study buddy opened a backup call. Tap Join backup.', 6000);
     });
     socket.on('call:end', (payload) => {
       const remoteId = payload?.from?.id || '';
@@ -2419,7 +2424,8 @@ export function ChatApp({ token, user, onUserChange }) {
         : 0;
     const status = remote?.reason === 'declined' || reason === 'declined'
       ? 'declined'
-      : duration > 0 ? 'completed' : 'missed';
+      : reason === 'failed' ? 'failed'
+        : duration > 0 ? 'completed' : 'missed';
     if (current?.callerId === user.id) void logCall(current, status, duration);
     if (notify && current && socketRef.current) {
       socketRef.current.emit('call:end', {
@@ -2452,7 +2458,6 @@ export function ChatApp({ token, user, onUserChange }) {
     setMuted(false);
     setCameraOff(false);
     setCallMinimized(false);
-    setBackupCall('');
     setCallState(null);
   };
 
@@ -2465,10 +2470,6 @@ export function ChatApp({ token, user, onUserChange }) {
           candidate: event.candidate.toJSON ? event.candidate.toJSON() : event.candidate,
         });
       }
-    };
-    pc.onicecandidateerror = () => {
-      if (pcRef.current !== pc || pc.connectionState === 'connected') return;
-      shareBackupCall();
     };
     pc.ontrack = (event) => {
       const stream = remoteStreamRef.current || new MediaStream();
@@ -2494,14 +2495,8 @@ export function ChatApp({ token, user, onUserChange }) {
         setCall((current) => (current ? { ...current, status: 'reconnecting' } : current));
         callRef.current = callRef.current ? { ...callRef.current, status: 'reconnecting' } : callRef.current;
       } else if (pc.connectionState === 'failed') {
-        const current = callRef.current;
-        if (current) {
-          stopRingtone();
-          setCallState({ ...current, status: 'failed' });
-          void logCall(current, 'failed', 0);
-          shareBackupCall();
-        }
-        showToast('This network blocked the direct call. Tap Join backup to keep talking.', 7000);
+        showToast('The call could not connect. Check both devices are online and try again.', 7000);
+        cleanupCall(true, 'failed');
       }
     };
     pcRef.current = pc;
@@ -2546,10 +2541,15 @@ export function ChatApp({ token, user, onUserChange }) {
       if (pc.connectionState === 'connected') {
         markCallActive();
       } else if (pc.connectionState === 'failed') {
-        showToast('A group call participant could not connect.');
         try { pc.close(); } catch { /* best effort */ }
         groupPcRef.current.delete(remoteId);
         const current = callRef.current;
+        if (!groupPcRef.current.size) {
+          showToast('The group call could not connect. Try again.', 7000);
+          cleanupCall(true, 'failed');
+          return;
+        }
+        showToast('A group call participant could not connect.');
         if (current) {
           const remoteStreams = { ...(current.remoteStreams || {}) };
           delete remoteStreams[remoteId];
@@ -2682,6 +2682,13 @@ export function ChatApp({ token, user, onUserChange }) {
 
   const startGroupCall = async (video) => {
     if (!active || !activeIsGroup) return;
+    if (callRef.current) {
+      if (callRef.current.status === 'failed') cleanupCall(false, 'failed');
+      else {
+        showToast('Finish the current call first.');
+        return;
+      }
+    }
     const peers = (active.members || []).filter((member) => member.id !== user.id);
     if (!peers.length) {
       showToast('There is no one else in this group yet.');
@@ -2708,7 +2715,6 @@ export function ChatApp({ token, user, onUserChange }) {
         peer: { name: activeDisplayName, avatarUrl: active.photo || '', accent: 'sky' },
         members: (active.members || []).map(({ alias, ...member }) => ({ ...member, name: member.nickname || member.name })),
         conversationId: active.id,
-        backupUrl: backupUrlFor(active.id),
         localStream: stream,
         remoteStreams: {},
         startedAt: Date.now(),
@@ -2737,10 +2743,8 @@ export function ChatApp({ token, user, onUserChange }) {
       callTimeoutRef.current = window.setTimeout(() => {
         const current = callRef.current;
         if (current && current.status !== 'active') {
-          stopRingtone();
-          setCallState({ ...current, status: 'failed' });
-          shareBackupCall();
-          showToast('No answer yet. You can wait, hang up, or tap Join backup.', 7000);
+          showToast('No answer. The group call was cancelled.', 7000);
+          cleanupCall(true, 'timeout');
         }
       }, 45000);
     } catch (err) {
@@ -2754,6 +2758,13 @@ export function ChatApp({ token, user, onUserChange }) {
     if (activeIsGroup) {
       await startGroupCall(video);
       return;
+    }
+    if (callRef.current) {
+      if (callRef.current.status === 'failed') cleanupCall(false, 'failed');
+      else {
+        showToast('Finish the current call first.');
+        return;
+      }
     }
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
       void Notification.requestPermission();
@@ -2775,10 +2786,11 @@ export function ChatApp({ token, user, onUserChange }) {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       callLogDoneRef.current = false;
-      const backupUrl = backupUrlFor(active.id);
+      const callId = crypto.randomUUID?.() || `call-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       setCallState({
         status: 'outgoing',
         incoming: false,
+        callId,
         callerId: user.id,
         video: Boolean(video),
         localVideo,
@@ -2788,25 +2800,22 @@ export function ChatApp({ token, user, onUserChange }) {
         conversationId: active.id,
         localStream: stream,
         sdp: pc.localDescription || offer,
-        backupUrl,
         startedAt: Date.now(),
         connectedAt: null,
       });
       startRingtone('outgoing');
       socketRef.current?.emit('call:offer', {
         conversationId: active.id,
+        callId,
         sdp: pc.localDescription || offer,
         video: Boolean(video),
-        backupUrl,
       });
       if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
       callTimeoutRef.current = window.setTimeout(() => {
         const current = callRef.current;
         if (current && current.status !== 'active') {
-          stopRingtone();
-          setCallState({ ...current, status: 'failed' });
-          shareBackupCall();
-          showToast('No answer yet. You can wait, hang up, or tap Join backup.', 7000);
+          showToast('No answer. The call was cancelled.', 7000);
+          cleanupCall(true, 'timeout');
         }
       }, 45000);
     } catch (err) {
@@ -3030,37 +3039,6 @@ export function ChatApp({ token, user, onUserChange }) {
     } catch (err) {
       if (err?.name !== 'NotAllowedError') showToast(`Could not share screen: ${err.message}`);
     }
-  };
-
-  const backupUrlFor = (conversationId) => {
-    if (!conversationId) return '';
-    const room = `SkyPrepCall-${String(conversationId).replace(/[^a-zA-Z0-9]/g, '')}`;
-    return `https://meet.jit.si/${room}`;
-  };
-
-  const shareBackupCall = () => {
-    const current = callRef.current;
-    if (!current?.conversationId) return '';
-    const url = current.backupUrl || backupUrlFor(current.conversationId);
-    setBackupCall(url);
-    socketRef.current?.emit('call:backup', {
-      conversationId: current.conversationId,
-      url,
-      video: Boolean(current.video),
-    });
-    return url;
-  };
-
-  const startBackupCall = () => {
-    const url = shareBackupCall();
-    if (!url) return;
-    window.open(url, '_blank', 'noopener,noreferrer');
-    showToast('Backup call opened. Your study buddy gets a Join backup button.', 6000);
-  };
-
-  const joinBackupCall = () => {
-    const url = backupCall || callRef.current?.backupUrl || '';
-    if (url) window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   useEffect(() => {
@@ -3335,9 +3313,6 @@ export function ChatApp({ token, user, onUserChange }) {
       screenSharing={Boolean(call.screenSharing)}
       remoteVideoRef={remoteVideoRef}
       localVideoRef={localVideoRef}
-      backupUrl={backupCall || call.backupUrl || ''}
-      onBackup={startBackupCall}
-      onJoinBackup={joinBackupCall}
     />
   ) : null;
 
@@ -5341,7 +5316,7 @@ function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, r
   );
 }
 
-function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, onScreenShare, screenSharing, remoteVideoRef, localVideoRef, backupUrl, onBackup, onJoinBackup }) {
+function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, onScreenShare, screenSharing, remoteVideoRef, localVideoRef }) {
   const incoming = call.status === 'incoming';
   const video = call.video;
   const localVideo = call.localVideo ?? video;
@@ -5454,11 +5429,6 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
               {call.videoError || 'Camera is off on this device — the other person can’t see you.'}
             </p>
           )}
-          {backupUrl && (
-            <button type="button" className="call-backup" onClick={onJoinBackup}>
-              <Video size={15} /> {incoming ? 'Join backup call' : 'Use backup call'}
-            </button>
-          )}
           {video && localVideo && !incoming && cameras?.length > 0 && (
             <label className="call-camera-picker">
               <Video size={13} />
@@ -5510,7 +5480,6 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
               <button type="button" className={`call-btn ${muted ? 'off' : ''}`} onClick={onMute} aria-label="Mute">{muted ? <MicOff size={21} /> : <Mic size={21} />}</button>
               {video && <button type="button" className={`call-btn ${cameraOff ? 'off' : ''}`} onClick={onCamera} aria-label="Camera">{cameraOff ? <VideoOff size={21} /> : <Video size={21} />}</button>}
               <button type="button" className={`call-btn ${screenSharing ? 'off' : ''}`} onClick={onScreenShare} aria-label="Share screen">{screenSharing ? <MonitorOff size={21} /> : <Monitor size={21} />}</button>
-              <button type="button" className="call-btn" onClick={onBackup} aria-label="Backup call" title="Backup call (Jitsi)"><Phone size={21} /></button>
               <button type="button" className="call-btn" onClick={onMinimize} aria-label="Minimize call"><Minimize2 size={21} /></button>
               <button type="button" className="call-btn end" onClick={onEnd} aria-label="End call"><PhoneOff size={22} /></button>
             </>
