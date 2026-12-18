@@ -1,5 +1,8 @@
 const DEFAULT_ORIGINS = [
   'https://sky-prep.github.io',
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
   'http://localhost:12000',
   'http://localhost:12001',
   'http://127.0.0.1:12000',
@@ -12,10 +15,11 @@ const SIGNED_URL_TTL = 60 * 60;
 const encoder = new TextEncoder();
 
 function allowedOrigins(env) {
-  return (env.ALLOWED_ORIGINS || DEFAULT_ORIGINS.join(','))
+  const configured = (env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
+  return [...new Set([...configured, ...DEFAULT_ORIGINS])];
 }
 
 function corsHeaders(request, env) {

@@ -1274,6 +1274,7 @@ export function ChatApp({ token, user, onUserChange }) {
         if (!stream) return;
         void (async () => {
           try {
+            await warmTurnServers().catch(() => {});
             const pc = makeGroupPeer(payload.conversationId, remoteId);
             stream.getTracks().forEach((track) => pc.addTrack(track, stream));
             groupAudioSendersRef.current.set(remoteId, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
@@ -1376,6 +1377,7 @@ export function ChatApp({ token, user, onUserChange }) {
       if (!stream) return;
       void (async () => {
         try {
+          await warmTurnServers().catch(() => {});
           const pc = makeGroupPeer(current.conversationId, joinedId);
           stream.getTracks().forEach((track) => pc.addTrack(track, stream));
           groupAudioSendersRef.current.set(joinedId, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
@@ -2771,6 +2773,7 @@ export function ChatApp({ token, user, onUserChange }) {
     }
     try {
       const { stream, localVideo, videoError, cameraId } = await getMedia(video);
+      await warmTurnServers().catch(() => {});
       const callId = crypto.randomUUID?.() || `call-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       callLogDoneRef.current = false;
       setCallState({
@@ -2850,6 +2853,7 @@ export function ChatApp({ token, user, onUserChange }) {
     }
     try {
       const { stream, localVideo, videoError, cameraId } = await getMedia(video);
+      await warmTurnServers().catch(() => {});
       const pc = makePeer(active.id);
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
       audioSenderRef.current = pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null;
@@ -2885,9 +2889,10 @@ export function ChatApp({ token, user, onUserChange }) {
       callTimeoutRef.current = window.setTimeout(() => {
         const current = callRef.current;
         if (current && current.status !== 'active') {
-          failCall('No connection yet. Check your connection and try again.');
+          showToast('No answer. The call was cancelled.', 7000);
+          cleanupCall(true, 'timeout');
         }
-      }, 20000);
+      }, 45000);
     } catch (err) {
       cleanupCall(false);
       showToast(`Could not start the call: ${err.message}`);
@@ -2916,6 +2921,7 @@ export function ChatApp({ token, user, onUserChange }) {
     stopRingtone();
     try {
       const { stream, localVideo, videoError, cameraId } = await getMedia(withVideo);
+      await warmTurnServers().catch(() => {});
       const groupCall = Boolean(incoming.group);
       const pc = groupCall
         ? makeGroupPeer(incoming.conversationId, incoming.callerId)
