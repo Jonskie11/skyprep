@@ -768,7 +768,7 @@ describe('AI devotional plan', () => {
   });
 });
 describe('video transcription', () => {
-  it('uses the configured Gemini model and retries without the frame-rate hint', async () => {
+  it('uses the fast video model with low-resolution hints, then retries without them', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({
@@ -793,14 +793,18 @@ describe('video transcription', () => {
     expect(notes).toBe('Detailed lecture notes from the video.');
     const first = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)) as {
       contents: { parts: { fileData?: { fileUri: string }; videoMetadata?: { fps: number } }[] }[];
+      generationConfig: { mediaResolution?: string };
     };
     const retry = JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body)) as {
       contents: { parts: { fileData?: { fileUri: string }; videoMetadata?: { fps: number } }[] }[];
+      generationConfig: { mediaResolution?: string };
     };
-    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/models/gemini-3.8-flash:generateContent');
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/models/gemini-3.5-flash-lite:generateContent');
     expect(first.contents[0].parts[0].fileData?.fileUri).toContain('youtube.com/watch?v=dQw4w9WgXcQ');
-    expect(first.contents[0].parts[0].videoMetadata?.fps).toBe(0.5);
+    expect(first.contents[0].parts[0].videoMetadata?.fps).toBe(0.1);
+    expect(first.generationConfig.mediaResolution).toBe('MEDIA_RESOLUTION_LOW');
     expect(retry.contents[0].parts[0].videoMetadata).toBeUndefined();
+    expect(retry.generationConfig.mediaResolution).toBeUndefined();
   });
 });
 

@@ -488,6 +488,7 @@ interface CallOptions {
   maxOutputTokens?: number;
   videoUrl?: string;
   videoFps?: number;
+  videoLowResolution?: boolean;
   timeoutMs?: number;
   webSearch?: boolean;
 }
@@ -499,10 +500,19 @@ const GEMINI_FALLBACK_MODELS = [
   'gemini-3.7-flash',
   'gemini-3.6-flash',
   'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
+];
+// Full-size video models are often capacity-constrained; the lite model reads
+// YouTube videos quickly enough to stay inside the proxy's request budget.
+const VIDEO_GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-flash-latest',
+  'gemini-3.7-flash',
 ];
 const GEMINI_WORKING_MODEL_KEY = 'skyprep.gemini.workingModel';
 let geminiModelCache: { key: string; at: number; models: string[] } | null = null;
@@ -555,6 +565,9 @@ async function geminiFetch(
     temperature: options.temperature ?? 0.6,
     maxOutputTokens,
     ...(options.json ? { responseMimeType: 'application/json' } : {}),
+    ...(options.videoUrl && options.videoLowResolution !== false
+      ? { mediaResolution: 'MEDIA_RESOLUTION_LOW' }
+      : {}),
   };
   if (disableThinking && /flash/i.test(model)) {
     generationConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -650,9 +663,9 @@ async function callGemini(config: AiConfig, options: CallOptions): Promise<strin
     } catch (err) {
       return { error: err instanceof Error ? err : new Error('Gemini did not respond.') };
     }
-    if (response.status === 400 && options.videoFps) {
-      // Some models reject the frame-rate hint for YouTube video input.
-      options = { ...options, videoFps: undefined };
+    if (response.status === 400 && options.videoUrl) {
+      // Some models reject the frame-rate or resolution hints for YouTube video input.
+      options = { ...options, videoFps: undefined, videoLowResolution: false };
       try {
         response = await geminiFetch(model, apiKey, options, maxTokens, true);
       } catch (err) {
@@ -749,7 +762,10 @@ async function callGemini(config: AiConfig, options: CallOptions): Promise<strin
   };
 
   const tried = new Set<string>();
-  for (const model of geminiModelCandidates(selected)) {
+  const candidates = options.videoUrl
+    ? mergeGeminiModels([/flash-lite/i.test(selected) ? selected : ''], VIDEO_GEMINI_MODELS).slice(0, 4)
+    : geminiModelCandidates(selected);
+  for (const model of candidates) {
     tried.add(model);
     const result = await tryModel(model);
     if (result.text) return result.text;
@@ -757,14 +773,16 @@ async function callGemini(config: AiConfig, options: CallOptions): Promise<strin
     lastError = result.error ?? lastError;
   }
 
-  const discovered = await availableGeminiModels(apiKey);
-  for (const model of discovered) {
-    if (tried.has(model)) continue;
-    tried.add(model);
-    const result = await tryModel(model);
-    if (result.text) return result.text;
-    if (result.fatal) throw result.fatal;
-    lastError = result.error ?? lastError;
+  if (!options.videoUrl) {
+    const discovered = await availableGeminiModels(apiKey);
+    for (const model of discovered) {
+      if (tried.has(model)) continue;
+      tried.add(model);
+      const result = await tryModel(model);
+      if (result.text) return result.text;
+      if (result.fatal) throw result.fatal;
+      lastError = result.error ?? lastError;
+    }
   }
 
   throw lastError ?? new Error('Gemini did not return an answer. Try another model.');
@@ -957,6 +975,7 @@ async function callSkyPrepAi(config: AiConfig, options: CallOptions): Promise<st
       maxOutputTokens: options.maxOutputTokens,
       videoUrl: options.videoUrl,
       videoFps: options.videoFps,
+      videoLowResolution: options.videoLowResolution,
       timeoutMs: options.timeoutMs,
     },
   });
@@ -1029,10 +1048,11 @@ export async function transcribeYouTubeWithAi({
         },
       ],
       videoUrl: canonical,
-      videoFps: 0.5,
+      videoFps: 0.1,
+      videoLowResolution: true,
       temperature: 0.1,
       maxOutputTokens: 6144,
-      timeoutMs: 290_000,
+      timeoutMs: 120_000,
     });
     const transcript = raw.trim();
     if (!transcript) throw new Error('Gemini returned an empty transcript for this video.');

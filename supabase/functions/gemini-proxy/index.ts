@@ -1,6 +1,12 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta';
+const VIDEO_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-flash-latest',
+  'gemini-3.7-flash',
+];
 const FALLBACK_MODELS = [
   'gemini-3.8-flash',
   'gemini-flash-latest',
@@ -41,6 +47,7 @@ interface ProxyBody {
   transcriptOnly?: boolean;
   webSearch?: boolean;
   videoFps?: number;
+  videoLowResolution?: boolean;
 }
 
 function response(body: unknown, status = 200): Response {
@@ -257,6 +264,9 @@ async function generate(model: string, apiKey: string, body: ProxyBody, useThink
   const generationConfig: Record<string, unknown> = {
     temperature: typeof body.temperature === 'number' ? body.temperature : 0.6,
     maxOutputTokens,
+    ...(body.videoUrl && body.videoLowResolution !== false
+      ? { mediaResolution: 'MEDIA_RESOLUTION_LOW' }
+      : {}),
   };
   if (body.json) generationConfig.responseMimeType = 'application/json';
   if (useThinking && /flash/i.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -286,21 +296,31 @@ async function callGemini(
   body: ProxyBody
 ): Promise<{ text: string; model: string; sources: WebSource[]; fallback?: string }> {
   const selected = String(body.model ?? '').replace(/^models\//, '').trim();
-  const discovered = await availableModels(apiKey);
+  const discovered = body.videoUrl ? [] : await availableModels(apiKey);
   const selectedAvailable = !discovered.length || discovered.includes(selected);
   const discoveredFlash = discovered.filter((name) => /flash/i.test(name)).slice(0, 4);
-  const candidates = [
-    ...new Set([
-      selectedAvailable ? selected : '',
-      ...discoveredFlash,
-      ...FALLBACK_MODELS,
-    ].filter(Boolean)),
-  ].slice(0, 20);
+  const candidates = body.videoUrl
+    ? [
+        ...new Set([
+          /flash-lite/i.test(selected) ? selected : '',
+          ...VIDEO_MODELS,
+        ].filter(Boolean)),
+      ].slice(0, 4)
+    : [
+        ...new Set([
+          selectedAvailable ? selected : '',
+          ...discoveredFlash,
+          ...FALLBACK_MODELS,
+        ].filter(Boolean)),
+      ].slice(0, 20);
   let lastError = 'Gemini did not return an answer.';
   // Search grounding is slow. Leave room to retry the same model without search before the function deadline.
-  const requestBody = body.webSearch
-    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 165_000, 75_000) }
-    : body;
+  const requestBody = body.videoUrl
+    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 120_000, 120_000) }
+    : body.webSearch
+      ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 165_000, 75_000) }
+      : body;
+  const deadline = Date.now() + (body.videoUrl ? 130_000 : 300_000);
 
   const plainAnswer = async (model: string) => {
     try {
@@ -314,9 +334,14 @@ async function callGemini(
   };
 
   for (const model of candidates) {
+    const remaining = body.videoUrl ? deadline - Date.now() : Number.POSITIVE_INFINITY;
+    if (remaining < 15_000) break;
+    const requestForModel = body.videoUrl
+      ? { ...requestBody, timeoutMs: Math.min(Number(requestBody.timeoutMs) || 120_000, remaining) }
+      : requestBody;
     let upstream: Response;
     try {
-      upstream = await generate(model, apiKey, requestBody, true);
+      upstream = await generate(model, apiKey, requestForModel, true);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       lastError = `Gemini ${model} failed${detail ? `: ${detail}` : ''}`;
@@ -333,9 +358,14 @@ async function callGemini(
       }
       continue;
     }
-    if (upstream.status === 400 && body.videoFps) {
-      // Older models reject videoMetadata; retry without the frame-rate hint.
-      upstream = await generate(model, apiKey, { ...requestBody, videoFps: undefined }, true);
+    if (upstream.status === 400 && body.videoUrl) {
+      // Older models reject videoMetadata or mediaResolution; retry without both hints.
+      upstream = await generate(
+        model,
+        apiKey,
+        { ...requestForModel, videoFps: undefined, videoLowResolution: false },
+        true
+      );
     }
     if (upstream.status === 400 && body.webSearch) {
       // Some models reject Google Search tools; still return a useful answer without them.
@@ -348,11 +378,11 @@ async function callGemini(
           fallback: 'This model could not use online search, so SkyPrep wrote fresh questions without sources.',
         };
       }
-      upstream = await generate(model, apiKey, { ...requestBody, webSearch: false }, true);
+      upstream = await generate(model, apiKey, { ...requestForModel, webSearch: false }, true);
     }
     if (upstream.status === 400) {
       // Some aliases reject thinkingConfig even though they accept generateContent.
-      upstream = await generate(model, apiKey, requestBody, false);
+      upstream = await generate(model, apiKey, requestForModel, false);
     }
     if (!upstream.ok) {
       if (upstream.status === 429 && body.webSearch) {
