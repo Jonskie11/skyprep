@@ -205,7 +205,7 @@ export function StoryViewer({
 }) {
   const [index, setIndex] = useState(startIndex);
   const [paused, setPaused] = useState(false);
-  const [remaining, setRemaining] = useState(STORY_DURATION);
+  const [progress, setProgress] = useState(0);
   const [reply, setReply] = useState('');
   const [replyFocused, setReplyFocused] = useState(false);
   const [replyBusy, setReplyBusy] = useState(false);
@@ -217,6 +217,7 @@ export function StoryViewer({
   const [insightsBusy, setInsightsBusy] = useState(false);
   const story = stories[index];
   const audioRef = useRef(null);
+  const remainingRef = useRef(STORY_DURATION * 1000);
   const mine = story?.owner?.id === user.id;
 
   useEffect(() => {
@@ -237,24 +238,27 @@ export function StoryViewer({
   }, [story?.id, story?.viewed, mine, onViewed]);
 
   useEffect(() => {
-    setRemaining(STORY_DURATION);
+    remainingRef.current = STORY_DURATION * 1000;
+    setProgress(0);
   }, [story?.id, index]);
 
   useEffect(() => {
     if (!story || paused || insightsOpen || replyFocused) return undefined;
-    setRemaining(STORY_DURATION);
+    const duration = STORY_DURATION * 1000;
     const startedAt = Date.now();
+    const startedWith = remainingRef.current;
     const tick = window.setInterval(() => {
-      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
-      setRemaining(Math.max(0, STORY_DURATION - elapsed));
-    }, 200);
+      const remaining = Math.max(0, startedWith - (Date.now() - startedAt));
+      setProgress(Math.min(100, ((duration - remaining) / duration) * 100));
+    }, 100);
     const timer = window.setTimeout(() => {
       if (index < stories.length - 1) setIndex(index + 1);
       else onClose();
-    }, STORY_DURATION * 1000);
+    }, startedWith);
     return () => {
       window.clearTimeout(timer);
       window.clearInterval(tick);
+      remainingRef.current = Math.max(0, startedWith - (Date.now() - startedAt));
     };
   }, [index, paused, story, stories.length, onClose, insightsOpen, replyFocused]);
 
@@ -323,13 +327,20 @@ export function StoryViewer({
 
   return (
     <div className="story-viewer" style={{ background: story.kind === 'text' || story.kind === 'emoji' ? backgroundCss(story.background) : '#071b28' }}>
-      <div className="story-progress-wrap">
-        <div className="story-progress">
-          {stories.map((item, itemIndex) => <span key={item.id} className={itemIndex < index ? 'done' : itemIndex === index ? 'active' : ''} />)}
-        </div>
-        <span className={`story-countdown${paused ? ' paused' : ''}`} role="timer" aria-label={`${remaining} seconds left`}>
-          {remaining}s
-        </span>
+      <div className="story-progress">
+        {stories.map((item, itemIndex) => (
+          <span
+            key={item.id}
+            className={itemIndex < index ? 'done' : itemIndex === index ? 'active' : ''}
+            role={itemIndex === index ? 'progressbar' : undefined}
+            aria-valuemin={itemIndex === index ? 0 : undefined}
+            aria-valuemax={itemIndex === index ? 100 : undefined}
+            aria-valuenow={itemIndex === index ? Math.round(progress) : undefined}
+            aria-label={itemIndex === index ? 'Story progress' : undefined}
+          >
+            {itemIndex === index && <i style={{ width: `${progress}%` }} />}
+          </span>
+        ))}
       </div>
       <header className="story-head">
         <Avatar user={story.owner} size={34} />

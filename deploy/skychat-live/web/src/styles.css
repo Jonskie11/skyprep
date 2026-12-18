@@ -525,31 +525,10 @@ h1, h2, h3, p { margin-top: 0; }
 .background-picker button.active { box-shadow: 0 0 0 2px var(--sky-600); }
 .story-upload { cursor: pointer; margin-bottom: 8px; }
 .story-viewer { position: fixed; inset: 0; z-index: 120; color: #fff; display: flex; flex-direction: column; overflow: hidden; }
-.story-progress-wrap { position: absolute; top: 8px; left: 10px; right: 10px; z-index: 4; display: flex; align-items: center; gap: 8px; }
-.story-progress { flex: 1; min-width: 0; display: flex; gap: 3px; }
-.story-progress span { flex: 1; height: 3px; border-radius: 99px; background: rgba(255,255,255,.3); }
+.story-progress { position: absolute; top: 8px; left: 10px; right: 10px; display: flex; gap: 3px; z-index: 4; }
+.story-progress span { position: relative; overflow: hidden; flex: 1; height: 3px; border-radius: 99px; background: rgba(255,255,255,.3); }
 .story-progress span.done { background: #fff; }
-.story-progress span.active { background: var(--accent-2); }
-.story-countdown {
-  flex: none;
-  min-width: 40px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--accent) 26%, rgba(3, 20, 32, 0.82));
-  border: 1px solid color-mix(in srgb, var(--accent-2) 52%, rgba(255, 255, 255, 0.4));
-  color: #fff;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  font-variant-numeric: tabular-nums;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 4px 12px -8px rgba(0, 0, 0, 0.85);
-}
-.story-countdown.paused { background: rgba(255, 255, 255, 0.18); }
+.story-progress span.active i { position: absolute; inset: 0; display: block; border-radius: inherit; background: var(--accent-2); transition: width .1s linear; }
 .story-head { position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 22px 14px 8px; background: linear-gradient(rgba(0,0,0,.35), transparent); }
 .story-head div { display: flex; flex-direction: column; gap: 1px; flex: 1; }
 .story-head strong { font-size: 13px; }
