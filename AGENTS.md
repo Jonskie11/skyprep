@@ -115,11 +115,19 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 ### v1.16.7 call recovery and per-chat polish (2026-12-18)
 
 - Release build `20261218i` is v1.16.7, Android versionCode 36, cache `skyprep-shell-v88` / `skychat-shell-v40`.
-- SkyChat reserves a `video` transceiver on every call so screen sharing can start mid-call. When an older peer has no video m-line, `toggleScreenShare` adds the track and sends a renegotiation offer; `acceptRenegotiation` rolls back local offers when needed.
+- SkyChat reserves a `video` transceiver on video calls so screen sharing can start mid-call; audio calls add the sender on demand. When an older peer has no video m-line, `toggleScreenShare` adds the track and sends a renegotiation offer; `acceptRenegotiation` rolls back local offers when needed.
 - Direct WebRTC calls still use public STUN only unless `VITE_TURN_URL` is supplied. On ICE failure or no answer, SkyChat keeps the call card open and shares a Jitsi backup room named from the conversation ID; both people get a `Join backup call` button. The event is `call:backup` and is allowed by the private broadcast subscription.
 - `message:deleted` is both a Postgres Changes event and a private broadcast sent by `unsendMessage`, so Remove for everyone updates the other device even if Realtime misses the DELETE row payload. The handler also removes by ID when `payload.old.conversation_id` is absent.
 - Contact nicknames are stored per conversation ID (`skychat.nicknames` plus `skychat.nickname.<conversationId>`); the account nickname remains the globally visible name.
 - Story and profile notes no longer truncate at 16/24 characters; the note clouds wrap full text.
+
+### v1.16.8 true per-conversation nicknames (2026-12-18)
+
+- Release build `20261218j` is v1.16.8, Android versionCode 37, cache `skyprep-shell-v89` / `skychat-shell-v41`.
+- `conversation_members.nickname` is the member's own name in one conversation. It is visible to the other people in that conversation and nowhere else. `conversation_nicknames` stores a viewer-private alias for another member in one conversation; RLS only exposes rows where `set_by_user_id = auth.uid()`.
+- `PUT /api/conversations/:id/nicknames` accepts `selfNickname` and, for direct chats, `peerNickname`. Both go through the `set_conversation_nickname` RPC (40-character cap, whitespace collapse, member checks).
+- Conversation summaries and hydrated messages resolve names as: local legacy alias -> viewer-private alias -> member's self nickname -> profile name. Typing indicators, group sender labels, reply previews, and incoming call names use the same resolution.
+- The nickname modal now has "Your name in this chat" and "What you call them here". Clearing both removes the stored names without touching the account nickname.
 
 ### Shared SkyChat sign-in (2026-12-17)
 

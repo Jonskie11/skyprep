@@ -362,6 +362,9 @@ export function ChatApp({ token, user, onUserChange }) {
   });
   const [nicknameOpen, setNicknameOpen] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState('');
+  const [selfNicknameDraft, setSelfNicknameDraft] = useState('');
+  const [nicknameSaving, setNicknameSaving] = useState(false);
+  const [nicknameSaveError, setNicknameSaveError] = useState('');
   const [messageSearch, setMessageSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [savedIds, setSavedIds] = useState([]);
@@ -546,6 +549,10 @@ export function ChatApp({ token, user, onUserChange }) {
       ? conversation?.name || 'Study group'
       : contactNicknames[conversation?.id] || conversation?.peer?.name || 'Someone'
   );
+  const memberName = (memberId, fallback = '') => {
+    const member = active?.members?.find((item) => item.id === memberId);
+    return member?.alias || member?.nickname || member?.name || fallback;
+  };
   const activeDisplayName = displayName(active);
   const activeIsGroup = active?.kind === 'group';
   const activePeerDisplay = activePeer ? { ...activePeer, name: activeDisplayName } : activePeer;
@@ -625,7 +632,7 @@ export function ChatApp({ token, user, onUserChange }) {
         to: remoteId,
         group: true,
         groupName: callRef.current?.peer?.name || 'Study group',
-        members: callRef.current?.members || [],
+        members: (callRef.current?.members || []).map(({ alias, ...member }) => ({ ...member, name: member.nickname || member.name })),
       } : {}),
       callId: callRef.current?.callId,
       sdp: pc.localDescription || offer,
@@ -762,27 +769,49 @@ export function ChatApp({ token, user, onUserChange }) {
 
   const openContactNickname = () => {
     if (!active) return;
-    setNicknameDraft(contactNicknames[active.id] || '');
+    const peer = active.members?.find((member) => member.id === activePeer?.id);
+    setNicknameDraft(contactNicknames[active.id] || peer?.alias || active.peer?.alias || '');
+    setSelfNicknameDraft(active.myNickname || active.members?.find((member) => member.id === user.id)?.nickname || '');
+    setNicknameSaveError('');
     setNicknameOpen(true);
   };
 
-  const saveContactNickname = () => {
-    if (!active) return;
-    const next = nicknameDraft.trim().replace(/\s+/g, ' ');
+  const saveContactNickname = async (overrideSelf = null, overridePeer = null) => {
+    if (!active || nicknameSaving) return;
+    const next = String(overridePeer ?? nicknameDraft).trim().replace(/\s+/g, ' ');
+    const selfNext = String(overrideSelf ?? selfNicknameDraft).trim().replace(/\s+/g, ' ');
     const conversationId = active.id;
-    setContactNicknames((current) => {
-      const map = { ...current };
-      if (next) map[conversationId] = next;
-      else delete map[conversationId];
-      storage.setItem(NICKNAMES_KEY, JSON.stringify(map));
-      try {
-        if (next) storage.setItem(`skychat.nickname.${conversationId}`, next);
-        else storage.removeItem(`skychat.nickname.${conversationId}`);
-      } catch { /* private-mode storage can be unavailable */ }
-      return map;
-    });
-    setNicknameOpen(false);
-    showToast(next ? 'Nickname saved for this chat.' : 'Nickname cleared for this chat.');
+    setNicknameSaving(true);
+    setNicknameSaveError('');
+    try {
+      const result = await api(`/api/conversations/${conversationId}/nicknames`, {
+        method: 'PUT',
+        body: activeIsGroup
+          ? { selfNickname: selfNext }
+          : { selfNickname: selfNext, peerNickname: next },
+      });
+      setContactNicknames((current) => {
+        const map = { ...current };
+        if (next) map[conversationId] = next;
+        else delete map[conversationId];
+        storage.setItem(NICKNAMES_KEY, JSON.stringify(map));
+        try {
+          if (next) storage.setItem(`skychat.nickname.${conversationId}`, next);
+          else storage.removeItem(`skychat.nickname.${conversationId}`);
+        } catch { /* private-mode storage can be unavailable */ }
+        return map;
+      });
+      setConversations((current) => current.map((item) => (
+        item.id === conversationId && result.conversation ? result.conversation : item
+      )));
+      await loadConversations();
+      setNicknameOpen(false);
+      showToast('Names saved for this chat.');
+    } catch (error) {
+      setNicknameSaveError(error instanceof Error ? error.message : 'Could not save those names.');
+    } finally {
+      setNicknameSaving(false);
+    }
   };
 
   const signOut = async () => {
@@ -1151,9 +1180,11 @@ export function ChatApp({ token, user, onUserChange }) {
         return;
       }
       const conversation = conversationsRef.current.find((item) => item.id === payload.conversationId);
-      const name = payload.user?.name
+      const member = (conversation?.members || []).find((item) => item.id === senderId);
+      const name = member?.alias
+        || member?.nickname
         || conversation?.peer?.name
-        || (conversation?.members || []).find((member) => member.id === senderId)?.name
+        || payload.user?.name
         || 'Someone';
       setTyping(`${name} is typing…`);
       typingClearRef.current = window.setTimeout(() => setTyping(''), 6000);
@@ -1204,9 +1235,15 @@ export function ChatApp({ token, user, onUserChange }) {
         socket.emit('call:end', { conversationId: payload.conversationId });
         return;
       }
+      const conversation = conversationsRef.current.find((item) => item.id === payload.conversationId);
+      const caller = conversation?.members?.find((member) => member.id === payload.from?.id);
       const peer = {
         ...payload.from,
-        name: contactNicknamesRef.current[payload.conversationId] || payload.from?.name,
+        name: contactNicknamesRef.current[payload.conversationId]
+          || caller?.alias
+          || caller?.nickname
+          || conversation?.peer?.name
+          || payload.from?.name,
       };
       setCallMinimized(false);
       callLogDoneRef.current = false;
@@ -2644,7 +2681,7 @@ export function ChatApp({ token, user, onUserChange }) {
         videoError,
         cameraId,
         peer: { name: activeDisplayName, avatarUrl: active.photo || '', accent: 'sky' },
-        members: active.members || [],
+        members: (active.members || []).map(({ alias, ...member }) => ({ ...member, name: member.nickname || member.name })),
         conversationId: active.id,
         localStream: stream,
         remoteStreams: {},
@@ -2665,7 +2702,7 @@ export function ChatApp({ token, user, onUserChange }) {
           group: true,
           callId,
           groupName: activeDisplayName,
-          members: active.members || [],
+          members: (active.members || []).map(({ alias, ...member }) => ({ ...member, name: member.nickname || member.name })),
           sdp: pc.localDescription || offer,
           video: Boolean(video),
         });
@@ -2813,7 +2850,7 @@ export function ChatApp({ token, user, onUserChange }) {
           group: true,
           callId: incoming.callId,
           groupName: incoming.groupName,
-          members: incoming.members || [],
+          members: (incoming.members || []).map(({ alias, ...member }) => ({ ...member, name: member.nickname || member.name })),
         });
       }
     } catch (err) {
@@ -3318,7 +3355,7 @@ export function ChatApp({ token, user, onUserChange }) {
             </div>
             <div className="profile-nickname">
               <label className="label" htmlFor="skychat-nickname">Account nickname</label>
-              <div className="tiny muted" style={{ marginBottom: 6 }}>Shown in every chat. For a private name, use Contact nickname inside one chat.</div>
+              <div className="tiny muted" style={{ marginBottom: 6 }}>Shown in every chat. For a name that applies to one chat, use Nicknames in this chat.</div>
               <input
                 id="skychat-nickname"
                 className="input profile-nickname-input"
@@ -3697,7 +3734,7 @@ export function ChatApp({ token, user, onUserChange }) {
                       </button>
                     ) : (
                       <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); openContactNickname(); }}>
-                        <Pencil size={16} /> Contact nickname
+                        <Pencil size={16} /> Nicknames in this chat
                       </button>
                     )}
                     {!activeIsGroup && (
@@ -3807,7 +3844,7 @@ export function ChatApp({ token, user, onUserChange }) {
                           }}
                           onContextMenu={(event) => { event.preventDefault(); setActionMessage(message); }}
                         >
-                          {!mine && activeIsGroup && message.sender && <span className="bubble-sender">{message.sender.name}</span>}
+                          {!mine && activeIsGroup && message.sender && <span className="bubble-sender">{memberName(message.senderId, message.sender.name)}</span>}
                           {message.forwarded && <span className="forwarded-label"><Forward size={11} /> Forwarded</span>}
                           {message.replyTo && (
                             <button
@@ -3944,7 +3981,7 @@ export function ChatApp({ token, user, onUserChange }) {
             {replyTo && (
               <div className="reply-preview">
                 <div>
-                  <span>Replying to {replyTo.senderId === user.id ? 'yourself' : replyTo.sender?.name || activePeer?.name || 'study buddy'}</span>
+                  <span>Replying to {replyTo.senderId === user.id ? 'yourself' : memberName(replyTo.senderId, replyTo.sender?.name || activePeer?.name) || 'study buddy'}</span>
                   <small className="ellipsis">{replyTo.body || replyTo.file?.name || (replyTo.kind === 'devotion' ? 'A devotion' : 'A study buddy card')}</small>
                 </div>
                 <button type="button" className="icon-btn" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><X size={14} /></button>
@@ -4505,30 +4542,49 @@ export function ChatApp({ token, user, onUserChange }) {
             <div className="modal-head">
               <div>
                 <span className="eyebrow">This conversation only</span>
-                <h2>Set a nickname</h2>
+                <h2>Nicknames in this chat</h2>
               </div>
               <button type="button" className="icon-btn" onClick={() => setNicknameOpen(false)} aria-label="Close">
                 <X size={17} />
               </button>
             </div>
             <div className="modal-body">
-              <p className="muted nickname-help">This name is saved only for this chat. Other conversations keep {activePeer?.name || 'your study buddy'}&apos;s own name. They will not see it.</p>
+              <p className="muted nickname-help">
+                These names apply only inside this conversation. Your name is visible to the people here; the private alias is only visible to you. Nothing changes in your other chats.
+              </p>
               <label className="field">
-                <span className="label"><Pencil size={13} /> Nickname</span>
+                <span className="label"><UserRound size={13} /> Your name in this chat</span>
                 <input
                   className="input"
-                  value={nicknameDraft}
-                  onChange={(event) => setNicknameDraft(event.target.value)}
-                  onKeyDown={(event) => { if (event.key === 'Enter') saveContactNickname(); }}
+                  value={selfNicknameDraft}
+                  onChange={(event) => setSelfNicknameDraft(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Enter') void saveContactNickname(); }}
                   maxLength={40}
-                  placeholder={activePeer?.name || 'Study buddy'}
+                  placeholder={user.name || 'Your name'}
                   autoFocus
                 />
               </label>
+              {!activeIsGroup && (
+                <label className="field">
+                  <span className="label"><Pencil size={13} /> What you call {activePeer?.name || 'your study buddy'} here</span>
+                  <input
+                    className="input"
+                    value={nicknameDraft}
+                    onChange={(event) => setNicknameDraft(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') void saveContactNickname(); }}
+                    maxLength={40}
+                    placeholder={activePeer?.nickname || activePeer?.name || 'Study buddy'}
+                  />
+                </label>
+              )}
+              {nicknameSaveError && <div className="error-text">{nicknameSaveError}</div>}
             </div>
             <div className="modal-foot">
-              <button type="button" className="btn btn-ghost" onClick={() => { setNicknameDraft(''); saveContactNickname(); }}>Clear</button>
-              <button type="button" className="btn btn-primary" onClick={saveContactNickname}><Save size={15} /> Save nickname</button>
+              <button type="button" className="btn btn-ghost" onClick={() => void saveContactNickname('', '')} disabled={nicknameSaving}>Clear both</button>
+              <button type="button" className="btn btn-primary" onClick={() => void saveContactNickname()} disabled={nicknameSaving}>
+                {nicknameSaving ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}
+                {nicknameSaving ? 'Saving…' : 'Save names'}
+              </button>
             </div>
           </div>
         </div>
@@ -4552,7 +4608,7 @@ export function ChatApp({ token, user, onUserChange }) {
           <div className="message-sheet" onMouseDown={(event) => event.stopPropagation()}>
             <div className="sheet-grip" />
             <div className="sheet-preview">
-              <span>{actionMessage.senderId === user.id ? 'You' : actionMessage.sender?.name || 'Study buddy'}</span>
+              <span>{actionMessage.senderId === user.id ? 'You' : memberName(actionMessage.senderId, actionMessage.sender?.name) || 'Study buddy'}</span>
               <p>{actionMessage.body || actionMessage.file?.name || (actionMessage.kind === 'devotion' ? 'A shared devotion' : actionMessage.kind === 'call' ? 'A call' : 'A study buddy card')}</p>
             </div>
             <div className="quick-reactions">

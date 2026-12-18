@@ -192,7 +192,37 @@ async function storyViewsByStoryIds(client, ids, userId) {
   return new Map((data || []).map((row) => [row.story_id, row.viewed_at]));
 }
 
-async function hydrateMessages(client, rows) {
+
+async function conversationNicknameMaps(client, conversationIds, me) {
+  const ids = [...new Set((conversationIds || []).filter(Boolean))];
+  const self = new Map();
+  const aliases = new Map();
+  if (!ids.length) return { self, aliases };
+  const { data: memberRows, error: memberError } = await client
+    .from('conversation_members')
+    .select('conversation_id, user_id, nickname')
+    .in('conversation_id', ids);
+  if (!memberError) {
+    for (const row of memberRows || []) {
+      const nickname = String(row.nickname || '').trim();
+      if (nickname) self.set(`${row.conversation_id}:${row.user_id}`, nickname);
+    }
+  }
+  const { data: aliasRows, error: aliasError } = await client
+    .from('conversation_nicknames')
+    .select('conversation_id, target_user_id, nickname')
+    .eq('set_by_user_id', me)
+    .in('conversation_id', ids);
+  if (!aliasError) {
+    for (const row of aliasRows || []) {
+      const nickname = String(row.nickname || '').trim();
+      if (nickname) aliases.set(`${row.conversation_id}:${row.target_user_id}`, nickname);
+    }
+  }
+  return { self, aliases };
+}
+
+async function hydrateMessages(client, rows, knownNicknames = null) {
   const list = rows || [];
   if (!list.length) return [];
   const me = await uidOrThrow();
@@ -214,9 +244,14 @@ async function hydrateMessages(client, rows) {
   }
   const replyProfiles = await profilesByIds(client, [...replies.values()].map((row) => row.sender_id));
   const replyFiles = await filesByIds(client, [...replies.values()].map((row) => row.file_id));
+  const nicknameMaps = knownNicknames || await conversationNicknameMaps(client, list.map((row) => row.conversation_id), me);
   const result = [];
   for (const row of list) {
     const sender = profile(profiles.get(row.sender_id), me);
+    const senderKey = `${row.conversation_id}:${row.sender_id}`;
+    if (sender) {
+      sender.name = nicknameMaps.aliases.get(senderKey) || nicknameMaps.self.get(senderKey) || sender.name;
+    }
     const file = await filePayload(client, files.get(row.file_id));
     const replyRow = row.reply_to_id ? replies.get(row.reply_to_id) : null;
     const replyFile = replyRow?.file_id ? replyFiles.get(replyRow.file_id) : null;
@@ -234,7 +269,13 @@ async function hydrateMessages(client, rows) {
       replyTo: replyRow
         ? {
             id: replyRow.id,
-            senderName: profile(replyProfiles.get(replyRow.sender_id), me)?.name || 'Someone',
+            senderName: (() => {
+              const replyKey = `${replyRow.conversation_id}:${replyRow.sender_id}`;
+              return nicknameMaps.aliases.get(replyKey)
+                || nicknameMaps.self.get(replyKey)
+                || profile(replyProfiles.get(replyRow.sender_id), me)?.name
+                || 'Someone';
+            })(),
             body: replyRow.body || '',
             kind: replyRow.kind || 'text',
             meta: asJson(replyRow.meta),
@@ -322,23 +363,32 @@ export async function fetchStoryById(id) {
 
 async function conversationSummaries(client, onlyId = '') {
   const me = await uidOrThrow();
-  let query = client
-    .from('conversations')
-    .select('id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at, archived_at)')
-    .order('updated_at', { ascending: false });
-  if (onlyId) query = query.eq('id', onlyId);
-  let { data, error } = await query;
-  if (error && /archived_at/i.test(error.message)) {
-    query = client
+  const memberSelects = [
+    'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at, archived_at, nickname)',
+    'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at, archived_at)',
+    'id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at)',
+  ];
+  let data = [];
+  let error = null;
+  for (const select of memberSelects) {
+    let query = client
       .from('conversations')
-      .select('id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at)')
+      .select(select)
       .order('updated_at', { ascending: false });
     if (onlyId) query = query.eq('id', onlyId);
     ({ data, error } = await query);
+    if (!error) break;
   }
   if (error) throw new Error(error.message);
   const memberIds = [...new Set((data || []).flatMap((row) => (row.conversation_members || []).map((m) => m.user_id)))];
   const profiles = await profilesByIds(client, memberIds);
+  const nicknameMaps = await conversationNicknameMaps(client, (data || []).map((row) => row.id), me);
+  const nicknameFor = (conversationId, member, base) => (
+    nicknameMaps.aliases.get(`${conversationId}:${member?.user_id}`)
+    || String(member?.nickname || '').trim()
+    || base?.name
+    || ''
+  );
   const { data: myBlocks } = await client.from('blocked_users').select('blocked_id').eq('blocker_id', me);
   const { data: theirBlocks } = await client.from('blocked_users').select('blocker_id').eq('blocked_id', me);
   const blockedByMe = new Set((myBlocks || []).map((row) => row.blocked_id));
@@ -356,7 +406,8 @@ async function conversationSummaries(client, onlyId = '') {
       .order('created_at', { ascending: false })
       .limit(1);
     if (lastError) throw new Error(lastError.message);
-    const last = lastRows?.[0] ? (await hydrateMessages(client, [lastRows[0]]))[0] : null;
+    const last = lastRows?.[0] ? (await hydrateMessages(client, [lastRows[0]], nicknameMaps))[0] : null;
+    const peerProfile = peerMember ? profile(profiles.get(peerMember.user_id), me) : null;
     result.push({
       id: row.id,
       kind: isGroup ? 'group' : 'direct',
@@ -365,11 +416,25 @@ async function conversationSummaries(client, onlyId = '') {
       quickEmoji: row.quick_emoji || '❤️',
       createdBy: row.created_by || null,
       updatedAt: row.updated_at,
-      peer: peerMember ? profile(profiles.get(peerMember.user_id), me) : null,
-      members: members.map((member) => ({
-        ...profile(profiles.get(member.user_id), me),
-        lastReadAt: member.last_read_at || null,
-      })).filter((member) => member.id),
+      myNickname: String(meMember?.nickname || '').trim(),
+      peer: peerProfile ? {
+        ...peerProfile,
+        name: nicknameFor(row.id, peerMember, peerProfile),
+        nickname: String(peerMember?.nickname || '').trim(),
+        alias: nicknameMaps.aliases.get(`${row.id}:${peerMember?.user_id}`) || '',
+      } : null,
+      members: members.map((member) => {
+        const base = profile(profiles.get(member.user_id), me);
+        const nickname = String(member.nickname || '').trim();
+        const alias = nicknameMaps.aliases.get(`${row.id}:${member.user_id}`) || '';
+        return {
+          ...base,
+          name: alias || nickname || base.name,
+          nickname,
+          alias,
+          lastReadAt: member.last_read_at || null,
+        };
+      }).filter((member) => member.id),
       blocked: peerMember ? blockedByMe.has(peerMember.user_id) : false,
       blockedMe: peerMember ? blockedMe.has(peerMember.user_id) : false,
       archived: Boolean(meMember?.archived_at),
@@ -859,6 +924,41 @@ async function apiConversations(method, body) {
   return { conversation: conversations[0] || null };
 }
 
+async function apiConversationNicknames(id, body) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const hasSelf = Object.prototype.hasOwnProperty.call(body || {}, 'selfNickname');
+  const hasPeer = Object.prototype.hasOwnProperty.call(body || {}, 'peerNickname');
+  if (!hasSelf && !hasPeer) fail('Nothing to update.');
+  const { data: members, error } = await client
+    .from('conversation_members')
+    .select('user_id')
+    .eq('conversation_id', id);
+  if (error) throw new Error(error.message);
+  if (!(members || []).some((member) => member.user_id === me)) fail('Not your conversation.', 403);
+  if (hasSelf) {
+    const { error: selfError } = await client.rpc('set_conversation_nickname', {
+      cid: id,
+      target_id: me,
+      nickname: String(body.selfNickname || ''),
+    });
+    if (selfError) throw new Error(selfError.message);
+  }
+  if (hasPeer) {
+    const peer = (members || []).find((member) => member.user_id !== me);
+    if (!peer) fail('Choose a direct conversation first.');
+    const { error: peerError } = await client.rpc('set_conversation_nickname', {
+      cid: id,
+      target_id: peer.user_id,
+      nickname: String(body.peerNickname || ''),
+    });
+    if (peerError) throw new Error(peerError.message);
+  }
+  const conversations = await conversationSummaries(client, id);
+  if (!conversations[0]) fail('That conversation was not found.', 404);
+  return { conversation: conversations[0] };
+}
+
 async function apiConversationUpdate(id, body) {
   const client = await clientOrThrow();
   const patch = {};
@@ -1236,6 +1336,8 @@ export async function supabaseApi(path, options = {}) {
   if (match && method === 'POST') return apiConversationLeave(match[1]);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/archive$/);
   if (match && method === 'PATCH') return apiConversationArchive(match[1], body);
+  match = pathname.match(/^\/api\/conversations\/([^/]+)\/nicknames$/);
+  if (match && method === 'PUT') return apiConversationNicknames(match[1], body);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/messages$/);
   if (match) return apiMessages(method, match[1], form || new FormData());
   match = pathname.match(/^\/api\/conversations\/([^/]+)$/);
