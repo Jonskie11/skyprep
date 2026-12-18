@@ -568,25 +568,6 @@ export function StoryComposer({ user, buddies = [], initial = null, onClose, onC
             <textarea className="input story-text-input" value={text} onChange={(event) => setText(event.target.value)} placeholder="A thought, a verse, a little win…" maxLength={600} />
             <div className="emoji-row">{EMOJIS.map((emoji) => <button type="button" key={emoji} onClick={() => setText((value) => `${value}${emoji}`)}>{emoji}</button>)}</div>
             <div className="background-picker">{BACKGROUNDS.map((item) => <button type="button" key={item.id} title={item.label} className={background === item.id ? 'active' : ''} style={{ background: item.css }} onClick={() => setBackground(item.id)} />)}</div>
-            <label className="field">
-              <span className="label">Mention a study buddy · optional</span>
-              <select
-                className="input story-mention-select"
-                value=""
-                onChange={(event) => {
-                  const buddy = buddies.find((item) => item.id === event.target.value);
-                  if (!buddy) return;
-                  const handle = String(buddy.name || '').trim().split(/\s+/)[0];
-                  if (!handle) return;
-                  setText((value) => `${value}${value && !/\s$/.test(value) ? ' ' : ''}@${handle} `);
-                }}
-              >
-                <option value="">{buddies.length ? 'Choose a buddy…' : 'No study buddies yet'}</option>
-                {buddies.map((buddy) => (
-                  <option key={buddy.id} value={buddy.id}>{buddy.name || buddy.email || 'Study buddy'}</option>
-                ))}
-              </select>
-            </label>
           </>
         )}
 
@@ -670,6 +651,29 @@ export function StoryComposer({ user, buddies = [], initial = null, onClose, onC
         </div>
 
         <label className="field mt-3"><span className="label">Caption · optional</span><input className="input" value={caption} onChange={(event) => setCaption(event.target.value)} placeholder="Add a little context…" maxLength={300} /></label>
+        <label className="field">
+          <span className="label">Mention a friend · optional</span>
+          <select
+            className="input story-mention-select"
+            value=""
+            onChange={(event) => {
+              const buddy = buddies.find((item) => item.id === event.target.value);
+              if (!buddy) return;
+              const raw = String(buddy.name || buddy.email || 'friend').trim();
+              const handle = (raw.includes('@') ? raw.split('@')[0] : raw).split(/\s+/)[0].replace(/[^\w.-]/g, '');
+              if (!handle) return;
+              const token = `@${handle}`;
+              const append = (value) => `${value}${value && !/\s$/.test(value) ? ' ' : ''}${token} `;
+              if (kind === 'text' || kind === 'emoji') setText(append);
+              else setCaption(append);
+            }}
+          >
+            <option value="">{buddies.length ? 'Choose a friend…' : 'No study buddies yet'}</option>
+            {buddies.map((buddy) => (
+              <option key={buddy.id} value={buddy.id}>{buddy.name || buddy.email || 'Study buddy'}</option>
+            ))}
+          </select>
+        </label>
         {error && <p className="tiny qr-error">{error}</p>}
         <button type="button" className="btn btn-primary btn-wide mt-3" disabled={!canSend || busy} onClick={() => void send()}>
           {busy ? <LoaderCircle size={15} className="spin" /> : <Send size={15} />}
