@@ -382,6 +382,8 @@ export function ChatApp({ token, user, onUserChange }) {
   const pickerOpenRef = useRef(false);
   const pickerGuardUntilRef = useRef(0);
   const typingTimer = useRef(0);
+  const typingClearRef = useRef(0);
+  const typingPresenceRef = useRef(0);
   const typingSoundRef = useRef(0);
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
@@ -1066,6 +1068,8 @@ export function ChatApp({ token, user, onUserChange }) {
     socket.on('story:new', () => loadStories());
     socket.on('typing', (payload) => {
       if (payload.conversationId !== activeIdRef.current) return;
+      const senderId = payload.userId || payload.user?.id;
+      if (senderId === user.id) return;
       if (payload.typing && soundOn && document.visibilityState === 'visible') {
         const now = Date.now();
         if (now - typingSoundRef.current > 3000) {
@@ -1073,7 +1077,18 @@ export function ChatApp({ token, user, onUserChange }) {
           playTypingTone();
         }
       }
-      setTyping(payload.typing ? `${payload.user?.name || 'Someone'} is typing…` : '');
+      window.clearTimeout(typingClearRef.current);
+      if (!payload.typing) {
+        setTyping('');
+        return;
+      }
+      const conversation = conversationsRef.current.find((item) => item.id === payload.conversationId);
+      const name = payload.user?.name
+        || conversation?.peer?.name
+        || (conversation?.members || []).find((member) => member.id === senderId)?.name
+        || 'Someone';
+      setTyping(`${name} is typing…`);
+      typingClearRef.current = window.setTimeout(() => setTyping(''), 6000);
     });
     socket.on('call:offer', (payload) => {
       if (payload.to && payload.to !== user.id) return;
@@ -1247,6 +1262,9 @@ export function ChatApp({ token, user, onUserChange }) {
 
     return () => {
       stopRingtone();
+      window.clearTimeout(typingClearRef.current);
+      const currentId = activeIdRef.current;
+      if (currentId) sendTypingState(currentId, false);
       socket.disconnect();
       socketRef.current = null;
     };
@@ -1355,13 +1373,25 @@ export function ChatApp({ token, user, onUserChange }) {
     if (localVideoRef.current) localVideoRef.current.srcObject = call?.localStream || null;
   }, [call?.localStream]);
 
+  const sendTypingState = (conversationId, typing) => {
+    if (!conversationId) return;
+    void api(`/api/conversations/${conversationId}/typing`, { method: 'POST', body: { typing } }).catch(() => {});
+  };
+
   const openConversation = async (conversationId, hint = null) => {
+    const previousId = activeIdRef.current;
+    if (previousId && previousId !== conversationId) {
+      window.clearTimeout(typingTimer.current);
+      typingPresenceRef.current = 0;
+      sendTypingState(previousId, false);
+    }
     setActiveId(conversationId);
     activeIdRef.current = conversationId;
     messageScrollRef.current = { conversationId, lastMessageId: '', lastCount: 0, nearBottom: true };
     setNewMessageCount(0);
     setMobileList(false);
     setMessages([]);
+    window.clearTimeout(typingClearRef.current);
     setTyping('');
     setReplyTo(null);
     setActionMessage(null);
@@ -1479,7 +1509,10 @@ export function ChatApp({ token, user, onUserChange }) {
       if (cameraPhotoRef.current) cameraPhotoRef.current.value = '';
       if (cameraVideoRef.current) cameraVideoRef.current.value = '';
       if (sentCount) {
+        window.clearTimeout(typingTimer.current);
+        typingPresenceRef.current = 0;
         socketRef.current?.emit('typing', { conversationId: active.id, typing: false });
+        sendTypingState(active.id, false);
         loadConversations();
       }
       return failed.length === 0;
@@ -2169,11 +2202,25 @@ export function ChatApp({ token, user, onUserChange }) {
   const onDraft = (value) => {
     setDraft(value);
     if (!active) return;
-    socketRef.current?.emit('typing', { conversationId: active.id, typing: Boolean(value) });
+    const isTyping = Boolean(value);
     window.clearTimeout(typingTimer.current);
-    typingTimer.current = window.setTimeout(() => {
+    if (!isTyping) {
+      typingPresenceRef.current = 0;
       socketRef.current?.emit('typing', { conversationId: active.id, typing: false });
-    }, 1400);
+      sendTypingState(active.id, false);
+      return;
+    }
+    const now = Date.now();
+    if (now - typingPresenceRef.current > 1800) {
+      typingPresenceRef.current = now;
+      socketRef.current?.emit('typing', { conversationId: active.id, typing: true });
+      sendTypingState(active.id, true);
+    }
+    typingTimer.current = window.setTimeout(() => {
+      typingPresenceRef.current = 0;
+      socketRef.current?.emit('typing', { conversationId: active.id, typing: false });
+      sendTypingState(active.id, false);
+    }, 1600);
   };
 
   const markCallActive = () => {
@@ -3689,17 +3736,18 @@ export function ChatApp({ token, user, onUserChange }) {
                   );
                 })
               )}
+              </div>
               {typing && (
-                <div className="typing-row">
+                <div className="typing-row pinned">
                   <Avatar user={activeAvatar} size={24} />
                   <div className="typing-bubble" aria-label={typing}>
                     <i /><i /><i />
                   </div>
+                  <span className="typing-label">{typing}</span>
                 </div>
               )}
-              </div>
               {newMessageCount > 0 && (
-                <button type="button" className="new-message-pill" onClick={jumpToLatest}>
+                <button type="button" className={`new-message-pill${typing ? ' above-typing' : ''}`} onClick={jumpToLatest}>
                   <ArrowDown size={14} />
                   <span aria-live="polite">{newMessageCount === 1 ? '1 new message' : `${newMessageCount} new messages`}</span>
                 </button>

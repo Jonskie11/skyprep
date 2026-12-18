@@ -145,7 +145,16 @@ export function connectRealtime({ token = '', user = null } = {}) {
         if (payload.new?.user_id === me && payload.new?.conversation_id) {
           subscribeTopic(payload.new.conversation_id);
         }
-        emit('conversation:changed');
+        if (payload.new && payload.old && payload.new.typing_at !== payload.old.typing_at) {
+          emit('typing', {
+            conversationId: payload.new.conversation_id,
+            userId: payload.new.user_id,
+            typing: Boolean(payload.new.typing_at),
+          });
+        }
+        const membershipChanged = !payload.old || Object.keys(payload.new || {})
+          .some((key) => key !== 'typing_at' && payload.new[key] !== payload.old[key]);
+        if (membershipChanged) emit('conversation:changed');
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'stories' }, (payload) => {
         emitLater(async () => {

@@ -938,6 +938,22 @@ async function apiBlocks(method, userId) {
   fail('Unknown block action.');
 }
 
+async function apiConversationTyping(id, body) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const typing = body?.typing !== false;
+  const { data, error } = await client
+    .from('conversation_members')
+    .update({ typing_at: typing ? new Date().toISOString() : null })
+    .eq('conversation_id', id)
+    .eq('user_id', me)
+    .select('user_id')
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) fail('That conversation was not found.', 404);
+  return { ok: true };
+}
+
 async function apiConversationTheme(id, body) {
   const client = await clientOrThrow();
   const raw = body?.theme || {};
@@ -1212,6 +1228,8 @@ export async function supabaseApi(path, options = {}) {
   if (pathname === '/api/blocks') return apiBlocks(method, '');
   match = pathname.match(/^\/api\/blocks\/([^/]+)$/);
   if (match) return apiBlocks(method, match[1]);
+  match = pathname.match(/^\/api\/conversations\/([^/]+)\/typing$/);
+  if (match && method === 'POST') return apiConversationTyping(match[1], body);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/theme$/);
   if (match && method === 'PUT') return apiConversationTheme(match[1], body);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/leave$/);
