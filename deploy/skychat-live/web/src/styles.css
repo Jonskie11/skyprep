@@ -576,9 +576,8 @@ h1, h2, h3, p { margin-top: 0; }
 }
 .story-self-note-cloud::before { width: 13px; height: 13px; left: -4px; bottom: -3px; }
 .story-self-note-cloud::after { width: 8px; height: 8px; left: 8px; bottom: -7px; }
-.story-self-note-cloud > svg,
-.story-self-note-cloud > strong { position: relative; z-index: 1; flex: none; }
-.story-self-note-cloud > strong { max-width: none; overflow: visible; text-overflow: clip; color: var(--sky-700); }
+.story-self-note-cloud > svg { position: relative; z-index: 1; flex: none; }
+.story-self-note-cloud > strong { position: relative; z-index: 1; flex: 1 1 auto; min-width: 0; max-width: none; overflow: visible; text-overflow: clip; color: var(--sky-700); }
 .story-self-note:hover .story-self-note-cloud { transform: translateY(-1px); }
 .story-loading { display: grid; place-items: center; min-width: 30px; color: var(--muted); }
 .story-composer { max-height: min(88vh, 780px); overflow-y: auto; }
@@ -2257,6 +2256,7 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
 .thread-avatar-wrap .profile-note-cloud { max-width: min(62vw, 230px); }
 .profile-avatar-wrap .profile-note-cloud { top: -10px; right: -22px; max-width: min(72vw, 300px); font-size: 10px; padding: 4px 8px; }
 button.profile-note-cloud { pointer-events: auto; cursor: pointer; }
+.profile-note-cloud > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 
 .profile-scrim { align-items: center; }
 .profile-panel {
