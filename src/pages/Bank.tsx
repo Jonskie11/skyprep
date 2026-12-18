@@ -89,6 +89,7 @@ function emptyForm(subjectId: string): FormState {
 export function Bank() {
   const { state, dispatch } = useApp();
   const toast = useToast();
+  const activeSubjects = state.subjects.filter((subject) => subject.active);
   const [query, setQuery] = useState('');
   const [subjectId, setSubjectId] = useState('all');
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -99,12 +100,12 @@ export function Bank() {
   const [limit, setLimit] = useState(20);
   const [editing, setEditing] = useState<Question | null>(null);
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState<FormState>(emptyForm(state.subjects[0]?.id ?? ''));
+  const [form, setForm] = useState<FormState>(emptyForm(activeSubjects[0]?.id ?? ''));
   const [formError, setFormError] = useState('');
   const [deleting, setDeleting] = useState<Question | null>(null);
   const [rewritingId, setRewritingId] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
-  const [aiSubjectId, setAiSubjectId] = useState(state.subjects[0]?.id ?? '');
+  const [aiSubjectId, setAiSubjectId] = useState(activeSubjects[0]?.id ?? '');
   const [aiTopic, setAiTopic] = useState('');
   const [aiCount, setAiCount] = useState(20);
   const [aiDifficulty, setAiDifficulty] = useState<Difficulty | 'mixed'>('mixed');
@@ -118,6 +119,10 @@ export function Bank() {
   const [printAnswers, setPrintAnswers] = useState(true);
   const [printing, setPrinting] = useState(false);
   const [cleanupOpen, setCleanupOpen] = useState(false);
+  const formSubjects =
+    editing && !activeSubjects.some((subject) => subject.id === editing.subjectId)
+      ? [...activeSubjects, ...state.subjects.filter((subject) => subject.id === editing.subjectId)]
+      : activeSubjects;
 
   const orphaned = useMemo(
     () =>
@@ -203,7 +208,7 @@ export function Bank() {
 
   const openAiGenerate = (mode: 'create' | 'search' = 'create') => {
     setAiMode(mode);
-    setAiSubjectId(subjectId === 'all' ? state.subjects[0]?.id ?? '' : subjectId);
+    setAiSubjectId(subjectId === 'all' ? activeSubjects[0]?.id ?? '' : subjectId);
     setAiTopic('');
     setAiCount(20);
     setAiDifficulty('mixed');
@@ -291,7 +296,7 @@ export function Bank() {
   };
 
   const openCreate = () => {
-    setForm(emptyForm(subjectId === 'all' ? state.subjects[0]?.id ?? '' : subjectId));
+    setForm(emptyForm(subjectId === 'all' ? activeSubjects[0]?.id ?? '' : subjectId));
     setFormError('');
     setCreating(true);
   };
@@ -436,7 +441,7 @@ export function Bank() {
             value={form.subjectId}
             onChange={(e) => setForm({ ...form, subjectId: e.target.value })}
           >
-            {state.subjects.map((s) => (
+            {formSubjects.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>
@@ -604,7 +609,7 @@ export function Bank() {
           </div>
           <select className="select" style={{ width: 'auto', minWidth: 150 }} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
             <option value="all">All subjects</option>
-            {state.subjects.map((s) => (
+            {formSubjects.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>
@@ -857,7 +862,7 @@ export function Bank() {
             <div className="field">
               <label className="label" htmlFor="ai-subject">Subject</label>
               <select id="ai-subject" className="select" value={aiSubjectId} onChange={(e) => setAiSubjectId(e.target.value)}>
-                {state.subjects.map((subject) => (
+                {activeSubjects.map((subject) => (
                   <option key={subject.id} value={subject.id}>{subject.name}</option>
                 ))}
               </select>

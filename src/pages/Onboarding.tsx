@@ -16,7 +16,9 @@ export function Onboarding() {
   const [examName, setExamName] = useState(state.profile.examName || 'Psychology Board Exam & CHRA');
   const [examDate, setExamDate] = useState(state.profile.examDate ?? '');
   const [dailyGoal, setDailyGoal] = useState(state.profile.dailyGoal || 20);
-  const [selected, setSelected] = useState<string[]>(state.subjects.map((s) => s.name));
+  const [selected, setSelected] = useState<string[]>(() =>
+    state.subjects.filter((subject) => !subject.starter).map((subject) => subject.name)
+  );
   const [custom, setCustom] = useState('');
   const [customs, setCustoms] = useState<string[]>([]);
   const { verse } = verseOfDay();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedState } from './seed';
-import { reducer } from './store';
-import type { VideoItem } from '../types';
+import { migrateState, reducer } from './store';
+import type { AppState, Subject, VideoItem } from '../types';
 
 describe('study deletion sync', () => {
   it('removes a source and all of its questions when a deletion arrives', () => {
@@ -50,6 +50,59 @@ describe('study deletion sync', () => {
   });
 });
 
+
+describe('subject selection', () => {
+  it('keeps only the subjects chosen at onboarding', () => {
+    const seed = createSeedState();
+    const kept = seed.subjects[0];
+    const next = reducer(seed, {
+      type: 'onboarding/complete',
+      subjects: [],
+      keepIds: [kept.id],
+      profile: { name: 'Test', examName: 'Board exam', examDate: null, dailyGoal: 20 },
+    });
+
+    expect(next.subjects.map((subject) => subject.id)).toEqual([kept.id]);
+  });
+
+  it('does not add board subjects to an already onboarded library', () => {
+    const seed = createSeedState();
+    const keepIds = new Set(['sub_hrm', 'sub_labor', 'sub_ob']);
+    const oldState: AppState = {
+      ...seed,
+      version: 3,
+      profile: { ...seed.profile, onboarded: true },
+      subjects: seed.subjects.filter((subject) => keepIds.has(subject.id)),
+      sources: seed.sources.filter((source) => keepIds.has(source.subjectId)),
+      questions: seed.questions.filter((question) => keepIds.has(question.subjectId)),
+    };
+
+    const migrated = migrateState(oldState);
+
+    expect(migrated.subjects.map((subject) => subject.id).sort()).toEqual([...keepIds].sort());
+    expect(migrated.subjects.some((subject) => subject.name === 'Theories of Personality')).toBe(false);
+  });
+
+  it('pauses empty starter subjects added by an older migration', () => {
+    const seed = createSeedState();
+    const extra: Subject = {
+      ...seed.subjects[0],
+      id: 'sub_extra',
+      name: 'General Psychology',
+      active: true,
+    };
+    const oldState: AppState = {
+      ...seed,
+      version: 7,
+      profile: { ...seed.profile, onboarded: true },
+      subjects: [...seed.subjects, extra],
+    };
+
+    const migrated = migrateState(oldState);
+
+    expect(migrated.subjects.find((subject) => subject.id === 'sub_extra')?.active).toBe(false);
+  });
+});
 
 describe('video library', () => {
   const video: VideoItem = {

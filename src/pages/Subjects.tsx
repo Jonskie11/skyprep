@@ -26,8 +26,11 @@ export function Subjects() {
   const [deleting, setDeleting] = useState<Subject | null>(null);
   const [form, setForm] = useState<SubjectForm>(emptyForm);
   const [error, setError] = useState('');
+  const [showPaused, setShowPaused] = useState(false);
 
   const activeCount = state.subjects.filter((s) => s.active).length;
+  const pausedCount = state.subjects.length - activeCount;
+  const visibleStats = showPaused ? stats : stats.filter(({ subject }) => subject.active);
   const totalQuestions = useMemo(() => state.questions.length, [state.questions]);
 
   const openCreate = () => {
@@ -172,6 +175,11 @@ export function Subjects() {
           <Link to="/upload" className="btn btn-ghost">
             <Upload /> Upload notes
           </Link>
+          {pausedCount > 0 && (
+            <button type="button" className="btn btn-ghost" onClick={() => setShowPaused((value) => !value)}>
+              {showPaused ? 'Hide paused' : `Show paused (${pausedCount})`}
+            </button>
+          )}
           <button type="button" className="btn btn-primary" onClick={openCreate}>
             <Plus /> New subject
           </button>
@@ -214,9 +222,21 @@ export function Subjects() {
             }
           />
         </div>
+      ) : visibleStats.length === 0 ? (
+        <div className="card card-pad">
+          <EmptyState
+            title="No active subjects"
+            text="Only the subjects you chose are shown. Turn a paused subject back on to review it."
+            action={
+              <button type="button" className="btn btn-primary" onClick={() => setShowPaused(true)}>
+                Show paused subjects
+              </button>
+            }
+          />
+        </div>
       ) : (
         <div className="grid grid-auto">
-          {stats.map(({ subject, questions, sources, mastery, due, mastered }) => (
+          {visibleStats.map(({ subject, questions, sources, mastery, due, mastered }) => (
             <div
               key={subject.id}
               className="card card-pad subject-card"

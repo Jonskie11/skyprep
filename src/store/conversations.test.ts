@@ -89,7 +89,7 @@ describe('AI conversation history', () => {
       questions: seed.questions.filter((question) => question.type !== 'application'),
     };
     const migrated = migrateState(oldState);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(8);
     expect(migrated.questions.filter((question) => question.type === 'application').length).toBeGreaterThan(0);
   });
 

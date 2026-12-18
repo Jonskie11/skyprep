@@ -75,6 +75,7 @@ export function Library() {
   const [customCoverage, setCustomCoverage] = useState<CustomCoverage[]>(() => loadCustomCoverage());
   const [coverageOpen, setCoverageOpen] = useState(false);
   const [coverageDraft, setCoverageDraft] = useState({ course: '', subject: '', exam: '', link: '', notes: '' });
+  const activeSubjects = state.subjects.filter((subject) => subject.active);
 
   const sources = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -273,7 +274,7 @@ export function Library() {
           >
             All subjects
           </button>
-          {state.subjects.map((s) => (
+          {activeSubjects.map((s) => (
             <button
               type="button"
               key={s.id}

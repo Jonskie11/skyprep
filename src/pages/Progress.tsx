@@ -26,7 +26,7 @@ export function ProgressPage() {
   const { startSession } = useSession();
   const navigate = useNavigate();
   const stats = overview(state);
-  const subjects = subjectStats(state);
+  const subjects = subjectStats(state).filter(({ subject }) => subject.active);
   const trend = scoreTrend(state, 14);
   const weeks = heatmapWeeks(state, 13);
   const activity = activitySeries(state, 7);

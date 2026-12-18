@@ -599,7 +599,7 @@ export function createSeedState(): AppState {
     generatedCount: SEED_QUESTIONS.filter((q) => q.sourceId === s.id).length,
   }));
   return {
-    version: 7,
+    version: 8,
     profile: {
       name: '',
       examName: 'Psychology Board Exam & CHRA',

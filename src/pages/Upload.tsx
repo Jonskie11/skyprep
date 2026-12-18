@@ -128,6 +128,7 @@ export function Upload() {
   const [params] = useSearchParams();
   const existingId = params.get('source');
   const existing = state.sources.find((s) => s.id === existingId);
+  const activeSubjects = state.subjects.filter((subject) => subject.active);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const [tab, setTab] = useState<'file' | 'paste'>('file');
@@ -140,7 +141,7 @@ export function Upload() {
   const [author, setAuthor] = useState('');
   const [subjectId, setSubjectId] = useState(() => {
     const param = params.get('subject');
-    return param && state.subjects.some((s) => s.id === param) ? param : state.subjects[0]?.id ?? '';
+    return param && activeSubjects.some((s) => s.id === param) ? param : activeSubjects[0]?.id ?? '';
   });
   const [maxQuestions, setMaxQuestions] = useState(25);
   const [generated, setGenerated] = useState<GeneratedQuestion[] | null>(null);
@@ -166,6 +167,10 @@ export function Upload() {
     [generated, removed]
   );
   const subject = state.subjects.find((s) => s.id === subjectId);
+  const subjectChoices =
+    existing && !activeSubjects.some((s) => s.id === existing.subjectId)
+      ? [...activeSubjects, ...state.subjects.filter((s) => s.id === existing.subjectId)]
+      : activeSubjects;
   const batchReady = batch.filter((item) => item.status === 'ready');
   const batchKeptCount = batchReady.reduce(
     (sum, item) => sum + item.generated.filter((_, i) => !item.removed.has(i)).length,
@@ -981,7 +986,7 @@ export function Upload() {
                 <div className="field">
                   <label className="label" htmlFor="up-subject">Subject</label>
                   <select id="up-subject" className="select" value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
-                    {state.subjects.map((s) => (
+                    {subjectChoices.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
                       </option>
@@ -1022,7 +1027,7 @@ export function Upload() {
                 <div className="field">
                   <label className="label" htmlFor="up-subject">Subject</label>
                   <select id="up-subject" className="select" value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
-                    {state.subjects.map((s) => (
+                    {subjectChoices.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
                       </option>

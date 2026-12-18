@@ -392,7 +392,7 @@ export function migrateState(raw: AppState): AppState {
   const storedQuestions = raw.questions ?? seed.questions;
   const needsShuffle = (raw.version ?? 1) < 2;
   const needsApplicationItems = (raw.version ?? 1) < 3;
-  const needsBoardSubjects = (raw.version ?? 1) < 4;
+  const needsBoardSubjects = (raw.version ?? 1) < 4 && !raw.profile?.onboarded;
   const needsVideoLibrary = (raw.version ?? 1) < 5;
   const needsAiProxy = (raw.version ?? 1) < 6;
   const needsCurrentAiModel = (raw.version ?? 1) < 7;
@@ -451,11 +451,27 @@ export function migrateState(raw: AppState): AppState {
     };
   });
   const rawSubjects = raw.subjects ?? seed.subjects;
+  const rawSources = raw.sources ?? seed.sources;
   const subjectIds = new Set(rawSubjects.map((subject) => subject.id));
   const existingSubjectNames = new Set(rawSubjects.map((subject) => subject.name.toLowerCase()));
   const boardSubjects = needsBoardSubjects
     ? seed.subjects.filter((subject) => !existingSubjectNames.has(subject.name.toLowerCase()))
     : [];
+  // Older migrations added every catalog subject, including ones never chosen at onboarding.
+  // Pause the empty ones so practice, upload, and filters only show subjects with real material.
+  const subjectsWithData = new Set([
+    ...questions.map((question) => question.subjectId),
+    ...rawSources.map((source) => source.subjectId),
+    ...(raw.videos ?? []).map((video) => video.subjectId),
+  ]);
+  const cleanedSubjects =
+    (raw.version ?? 1) < 8 && raw.profile?.onboarded && subjectsWithData.size
+      ? rawSubjects.map((subject) =>
+          subject.starter && subject.active && !subjectsWithData.has(subject.id)
+            ? { ...subject, active: false }
+            : subject
+        )
+      : rawSubjects;
   const existingQuestionIds = new Set(questions.map((question) => question.id));
   const applicationQuestions = needsApplicationItems
     ? seed.questions.filter(
@@ -513,9 +529,9 @@ export function migrateState(raw: AppState): AppState {
         ...legacyPrivate,
       },
     },
-    version: 7,
-    subjects: [...rawSubjects, ...boardSubjects],
-    sources: raw.sources ?? seed.sources,
+    version: 8,
+    subjects: [...cleanedSubjects, ...boardSubjects],
+    sources: rawSources,
     questions: [...questions, ...applicationQuestions],
     attempts,
     progress: raw.progress ?? {},
