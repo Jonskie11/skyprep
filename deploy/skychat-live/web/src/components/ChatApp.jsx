@@ -5380,7 +5380,7 @@ function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, r
       : call.status === 'reconnecting'
         ? 'Reconnecting…'
         : call.status === 'failed'
-          ? 'Could not connect'
+          ? (call.backupUrl ? 'Direct call blocked' : 'Could not connect')
           : 'Incoming call';
 
   return (
