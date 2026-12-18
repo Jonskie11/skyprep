@@ -33,6 +33,7 @@ import { escapeHtml, printDocumentHtml, printHtml } from '../lib/print';
 import type { Difficulty, Question, QuestionType } from '../types';
 import { DifficultyBadge, EmptyState, Modal, Progress, SubjectGlyph, Toggle, TypeBadge, useToast } from '../components/ui';
 import { AudioRunthrough } from '../components/AudioRunthrough';
+import { unlockAudioPlayback } from '../lib/audioUnlock';
 
 const STATUSES: { value: StatusFilter; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -555,7 +556,7 @@ export function Bank() {
           </p>
         </div>
         <div className="page-actions">
-          <button type="button" className="btn btn-ghost" onClick={() => setAudioOpen(true)} disabled={filtered.length === 0}>
+          <button type="button" className="btn btn-ghost" onClick={() => { void unlockAudioPlayback(); setAudioOpen(true); }} disabled={filtered.length === 0}>
             <Headphones /> Listen to these
           </button>
           <button type="button" className="btn btn-ghost" onClick={openPrint} disabled={filtered.length === 0}>

@@ -13,6 +13,7 @@ function topicFor(conversationId) {
 export function connectRealtime({ token = '', user = null } = {}) {
   const handlers = new Map();
   const channels = new Map();
+  const channelReady = new Map();
   let client = null;
   let dbChannel = null;
   let me = user?.id || decodeJwt(token)?.sub || '';
@@ -38,27 +39,52 @@ export function connectRealtime({ token = '', user = null } = {}) {
   };
 
   const subscribeTopic = (conversationId) => {
-    if (!client || !conversationId || channels.has(conversationId) || closed) return;
+    if (!client || !conversationId || closed) return Promise.resolve(null);
+    if (channels.has(conversationId)) return channelReady.get(conversationId) || Promise.resolve(channels.get(conversationId));
     const channel = client.channel(topicFor(conversationId), {
       config: { private: true, broadcast: { self: false } },
     });
     for (const event of ['typing', 'message:deleted', 'call:offer', 'call:answer', 'call:ice', 'call:end', 'call:joined', 'call:backup']) {
       channel.on('broadcast', { event }, ({ payload }) => emit(event, payload));
     }
-    channel.subscribe();
+    const readyPromise = new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        resolve(ok ? channel : null);
+      };
+      channel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') finish(true);
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') finish(false);
+      });
+      window.setTimeout(() => finish(false), 6000);
+    });
     channels.set(conversationId, channel);
+    channelReady.set(conversationId, readyPromise);
+    void readyPromise.then((ok) => {
+      if (ok || closed || channels.get(conversationId) !== channel) return;
+      channels.delete(conversationId);
+      channelReady.delete(conversationId);
+      try { client.removeChannel(channel); } catch { /* already gone */ }
+    });
+    return readyPromise;
   };
 
   const sendBroadcast = async (conversationId, event, payload) => {
     if (!conversationId || closed) return;
     try {
       await ready;
-      subscribeTopic(conversationId);
-      const channel = channels.get(conversationId);
+      const channel = await subscribeTopic(conversationId);
       if (!channel) return;
-      await channel.send({ type: 'broadcast', event, payload: { ...payload, from: user, user } });
+      const body = { type: 'broadcast', event, payload: { ...payload, from: user, user } };
+      const result = await channel.send(body);
+      if (result !== 'ok') {
+        await new Promise((resolve) => window.setTimeout(resolve, 350));
+        await channel.send(body);
+      }
     } catch {
-      // Typing and call signaling are best-effort.
+      // Messages still persist through the database; signaling is best-effort.
     }
   };
 

@@ -84,6 +84,7 @@ export function AudioRunthrough({
   const [preparingLabel, setPreparingLabel] = useState('');
   const [audioError, setAudioError] = useState('');
   const [audioNotice, setAudioNotice] = useState('');
+  const [needsTap, setNeedsTap] = useState(false);
   const [reveal, setReveal] = useState(revealAnswers);
   const [rate, setRate] = useState(0.92);
   const [voiceName, setVoiceName] = useState('');
@@ -197,6 +198,7 @@ export function AudioRunthrough({
     setPaused(false);
     setPreparing(false);
     setPreparingLabel('');
+    setNeedsTap(false);
     pausedRef.current = false;
   }, [cancelSynthesis, clearAudio, deviceSupported]);
 
@@ -260,6 +262,7 @@ export function AudioRunthrough({
     setPaused(false);
     setPreparing(false);
     setAudioError('');
+    setNeedsTap(false);
     pausedRef.current = false;
     speakPart();
   }, [cancelSynthesis, clearAudio, deviceSupported, questions]);
@@ -305,6 +308,7 @@ export function AudioRunthrough({
     setPreparing(true);
     setPreparingLabel(voiceEngine === 'builtin' ? 'Preparing the built-in voice…' : 'Preparing studio audio…');
     setAudioError('');
+    setNeedsTap(false);
     pausedRef.current = false;
 
     let fallbackTriggered = false;
@@ -371,7 +375,18 @@ export function AudioRunthrough({
       }
       setPlaying(true);
       setPaused(false);
-      await audio.play();
+      try {
+        await audio.play();
+      } catch (playError) {
+        if ((playError as { name?: string })?.name === 'NotAllowedError') {
+          setPlaying(false);
+          setPaused(false);
+          setNeedsTap(true);
+          setAudioError('Your browser paused the voice. Tap Play to start it.');
+          return;
+        }
+        throw playError;
+      }
       prefetchQuestion(safeIndex + 1, voiceEngine);
     } catch (err) {
       if (runIdRef.current !== runId || fallbackTriggered) return;
@@ -388,9 +403,9 @@ export function AudioRunthrough({
         void playStudio(safeIndex, 'builtin');
         return;
       }
-      if (voiceEngine === 'builtin' && deviceSupported) {
+      if (deviceSupported) {
         setEngine('device');
-        setAudioNotice('The built-in voice could not finish in time, so device voices are reading this question instead.');
+        setAudioNotice('The neural voice could not finish on this device, so your device voice is reading instead. You can switch back in Settings.');
         speak(safeIndex);
         return;
       }
@@ -423,6 +438,25 @@ export function AudioRunthrough({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const resumeBlockedAudio = () => {
+    const audio = audioRef.current;
+    if (!audio) {
+      setNeedsTap(false);
+      void playStudio(index);
+      return;
+    }
+    setNeedsTap(false);
+    setAudioError('');
+    void audio.play().then(() => {
+      setPlaying(true);
+      setPaused(false);
+      pausedRef.current = false;
+    }).catch(() => {
+      setNeedsTap(true);
+      setAudioError('Tap Play once more to allow sound.');
+    });
+  };
+
   const togglePlay = () => {
     if (preparing) {
       if (paused) {
@@ -437,6 +471,10 @@ export function AudioRunthrough({
       return;
     }
     if (engine !== 'device') {
+      if (needsTap && audioRef.current) {
+        resumeBlockedAudio();
+        return;
+      }
       if (!studioReady) {
         setAudioError('Add a studio voice in Settings first, or switch to Device voices.');
         return;
@@ -601,6 +639,9 @@ export function AudioRunthrough({
           {audioError && (
             <div className="banner warn" style={{ alignItems: 'flex-start' }}>
               <span className="flex-1">{audioError}</span>
+              {needsTap && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={resumeBlockedAudio}>Play</button>
+              )}
               {deviceSupported && engine !== 'device' && (
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEngine('device')}>Use device voice</button>
               )}

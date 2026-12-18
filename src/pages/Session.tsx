@@ -28,6 +28,7 @@ import { attemptScore } from '../lib/selection';
 import { formatTime, pct, plural, uid } from '../lib/utils';
 import { playFeedback } from '../lib/sound';
 import { loadTtsSettings, ttsConfigured, warmTts } from '../lib/tts';
+import { unlockAudioPlayback } from '../lib/audioUnlock';
 import { SourceViewer } from '../components/SourceViewer';
 import { ReviewList } from '../components/ReviewList';
 import { AudioRunthrough } from '../components/AudioRunthrough';
@@ -381,7 +382,7 @@ export function SessionPage() {
           <Progress value={progressPct} size="sm" />
         </div>
         <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAudioOpen(true)}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void unlockAudioPlayback(); setAudioOpen(true); }}>
             <Headphones size={15} /> Listen
           </button>
           {isExam && remaining !== null ? (
@@ -994,7 +995,7 @@ function Results({
           <button type="button" className="btn btn-primary" onClick={() => setShowAll(true)}>
             <BookOpen /> Review all answers
           </button>
-          <button type="button" className="btn btn-ghost" onClick={() => setAudioOpen(true)}>
+          <button type="button" className="btn btn-ghost" onClick={() => { void unlockAudioPlayback(); setAudioOpen(true); }}>
             <Headphones /> Listen to review
           </button>
           {missed > 0 && (

@@ -240,19 +240,21 @@ async function hydrateMessages(client, rows, knownNicknames = null) {
     if (sender) {
       sender.name = nicknameMaps.get(senderKey) || sender.name;
     }
-    const file = await filePayload(client, files.get(row.file_id));
+    const unsent = Boolean(row.deleted_at) || row.kind === 'unsent';
+    const file = unsent ? null : await filePayload(client, files.get(row.file_id));
     const replyRow = row.reply_to_id ? replies.get(row.reply_to_id) : null;
     const replyFile = replyRow?.file_id ? replyFiles.get(replyRow.file_id) : null;
     const meta = asJson(row.meta);
+    const replyUnsent = Boolean(replyRow?.deleted_at) || replyRow?.kind === 'unsent';
     result.push({
       id: row.id,
       conversationId: row.conversation_id,
       senderId: row.sender_id,
       sender,
-      body: row.body || '',
-      kind: row.kind || 'text',
-      meta,
-      encrypted: Boolean(meta.encrypted),
+      body: unsent ? '' : row.body || '',
+      kind: unsent ? 'unsent' : row.kind || 'text',
+      meta: unsent ? {} : meta,
+      encrypted: unsent ? false : Boolean(meta.encrypted),
       forwarded: Boolean(row.forwarded),
       replyTo: replyRow
         ? {
@@ -263,11 +265,11 @@ async function hydrateMessages(client, rows, knownNicknames = null) {
                 || profile(replyProfiles.get(replyRow.sender_id), me)?.name
                 || 'Someone';
             })(),
-            body: replyRow.body || '',
-            kind: replyRow.kind || 'text',
-            meta: asJson(replyRow.meta),
-            encrypted: Boolean(asJson(replyRow.meta).encrypted),
-            fileName: replyFile?.original_name || '',
+            body: replyUnsent ? '' : replyRow.body || '',
+            kind: replyUnsent ? 'unsent' : replyRow.kind || 'text',
+            meta: replyUnsent ? {} : asJson(replyRow.meta),
+            encrypted: replyUnsent ? false : Boolean(asJson(replyRow.meta).encrypted),
+            fileName: replyUnsent ? '' : replyFile?.original_name || '',
           }
         : null,
       reactions: groupReactions(reactions.get(row.id) || [], profiles),
@@ -275,6 +277,8 @@ async function hydrateMessages(client, rows, knownNicknames = null) {
       editedAt: row.edited_at || null,
       deliveredAt: row.delivered_at || null,
       readAt: row.read_at || null,
+      deletedAt: row.deleted_at || null,
+      deletedBy: row.deleted_by || null,
       file,
     });
   }
@@ -1149,19 +1153,30 @@ async function apiMessageDelete(id) {
   const { data: message, error } = await client.from('messages').select('*').eq('id', id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!message) fail('That message was not found.', 404);
-  const { error: deleteError } = await client.from('messages').delete().eq('id', id);
-  if (deleteError) throw new Error(deleteError.message);
+  const { error: unsendError } = await client.rpc('unsend_message', { msg_id: id });
+  if (unsendError) {
+    const missingFunction = /does not exist|could not find the function|schema cache/i.test(unsendError.message || '');
+    if (!missingFunction) throw new Error(unsendError.message);
+    const { error: deleteError } = await client.from('messages').delete().eq('id', id);
+    if (deleteError) throw new Error(deleteError.message);
+    return { ok: true, message: null };
+  }
   if (message.file_id) {
-    const { data: file } = await client.from('files').select('*').eq('id', message.file_id).maybeSingle();
-    if (file) {
-      const { count } = await client.from('messages').select('id', { count: 'exact', head: true }).eq('file_id', file.id);
-      if (!count) {
-        try { await client.storage.from(file.bucket).remove([file.path]); } catch { /* best effort */ }
-        try { await client.from('files').delete().eq('id', file.id); } catch { /* best effort */ }
+    try {
+      const { data: file } = await client.from('files').select('*').eq('id', message.file_id).maybeSingle();
+      if (file) {
+        const { count } = await client.from('messages').select('id', { count: 'exact', head: true }).eq('file_id', file.id);
+        if (!count) {
+          try { await client.storage.from(file.bucket).remove([file.path]); } catch { /* best effort */ }
+          try { await client.from('files').delete().eq('id', file.id); } catch { /* best effort */ }
+        }
       }
+    } catch {
+      // The tombstone is already saved; an orphaned upload is harmless.
     }
   }
-  return { ok: true };
+  const updated = await fetchMessageById(id);
+  return { ok: true, message: updated };
 }
 
 async function apiReaction(messageId, body) {

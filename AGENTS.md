@@ -133,6 +133,11 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - Release build `20261218m` is v1.16.11, Android versionCode 40, cache `skyprep-shell-v92` / `skychat-shell-v44`.
 - Direct-chat notes render as a speech bubble above the avatar, using the same rounded bubble, sparkle icon, and twin-dot tail as the story note. The row gets extra top padding so the bubble never covers the avatar or name.
 
+### Audio playback unlock and unsend (2026-12-18 hotfix)
+
+- Studio audio needs a user gesture on mobile browsers and Android WebView. `src/lib/audioUnlock.ts` resumes an AudioContext and plays a silent clip on the first app pointerdown and on every Listen tap; `AudioRunthrough` also detects a blocked `play()`, shows a Tap Play action, and retries on the same element. Keep the Android `setMediaPlaybackRequiresUserGesture(false)` setting when rebuilding the APK.
+- Remove for everyone is a soft delete: `20261218180000_message_unsend.sql` clears the body/file, sets `kind = 'unsent'`, and broadcasts `message:deleted`. Both sides render a tombstone instead of dropping the bubble. A nickname change posts a chat notice so the other person sees the new name immediately.
+
 ### v1.16.10 live nickname refresh (2026-12-18)
 - Release build `20261218l` is v1.16.10, Android versionCode 39, cache `skyprep-shell-v91` / `skychat-shell-v43`.
 - A shared nickname change refreshes conversations through the `conversation_members` realtime event. ChatApp also re-applies the current conversation member names to loaded messages, so sender names in search/forward lists update without reopening the chat.

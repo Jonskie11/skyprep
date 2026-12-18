@@ -4,7 +4,10 @@ import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GoogleAuthLauncher } from './pages/GoogleAuthLauncher';
 import { googleNativeRequested, storedGoogleReturn } from './lib/googleAuthReturn';
+import { unlockAudioPlayback } from './lib/audioUnlock';
 import './styles.css';
+
+window.addEventListener('pointerdown', () => { void unlockAudioPlayback(); }, { once: true, capture: true });
 
 const params = new URLSearchParams(window.location.search);
 const oauthResult = params.has('code') || params.has('error') || params.has('error_description');

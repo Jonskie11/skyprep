@@ -222,12 +222,22 @@ function updateCachedMessage(conversationId, message) {
   cacheMessages(conversationId, cached.map((item) => (item.id === message.id ? { ...item, ...message } : item)));
 }
 
-function removeCachedMessage(conversationId, messageId) {
-  if (!conversationId || !messageId) return;
-  const key = `${MESSAGE_CACHE_PREFIX}${conversationId}`;
-  const cached = readCache(key);
-  if (!Array.isArray(cached)) return;
-  cacheMessages(conversationId, cached.filter((message) => message.id !== messageId));
+function unsentPatch(messageId) {
+  return {
+    id: messageId,
+    body: '',
+    kind: 'unsent',
+    meta: {},
+    encrypted: false,
+    replyTo: null,
+    file: null,
+    reactions: [],
+    deletedAt: new Date().toISOString(),
+  };
+}
+
+function markCachedUnsent(conversationId, messageId) {
+  updateCachedMessage(conversationId, unsentPatch(messageId));
 }
 
 function removeCachedConversation(conversationId) {
@@ -785,6 +795,23 @@ export function ChatApp({ token, user, onUserChange }) {
         item.id === conversationId && result.conversation ? result.conversation : item
       )));
       await loadConversations();
+      const previousSelf = active.myNickname
+        || active.members?.find((member) => member.id === user.id)?.nickname
+        || '';
+      const peerMember = active.members?.find((member) => member.id === activePeer?.id);
+      const previousPeer = peerMember?.nickname || active.peer?.nickname || '';
+      const who = user.name || 'Your study buddy';
+      if (selfNext !== previousSelf) {
+        void sendSystemNotice(selfNext
+          ? `${who} changed their nickname in this chat to ${selfNext}.`
+          : `${who} cleared their nickname in this chat.`);
+      }
+      if (!activeIsGroup && next !== previousPeer) {
+        const peerName = peerMember?.name || activePeer?.name || 'your study buddy';
+        void sendSystemNotice(next
+          ? `${who} set ${peerName}'s nickname in this chat to ${next}.`
+          : `${who} cleared ${peerName}'s nickname in this chat.`);
+      }
       setNicknameOpen(false);
       showToast('Names saved for this chat.');
     } catch (error) {
@@ -1106,9 +1133,9 @@ export function ChatApp({ token, user, onUserChange }) {
     });
     socket.on('message:deleted', ({ conversationId, messageId }) => {
       const target = conversationId || activeIdRef.current;
-      removeCachedMessage(target, messageId);
+      markCachedUnsent(target, messageId);
       if (!conversationId || conversationId === activeIdRef.current) {
-        setMessages((current) => current.filter((item) => item.id !== messageId));
+        setMessages((current) => current.map((item) => (item.id === messageId ? { ...item, ...unsentPatch(messageId) } : item)));
       }
       if (actionMessageRef.current?.id === messageId) setActionMessage(null);
       loadConversations();
@@ -1252,6 +1279,7 @@ export function ChatApp({ token, user, onUserChange }) {
         members: payload.members || [],
         conversationId: payload.conversationId,
         sdp: payload.sdp,
+        backupUrl: payload.backupUrl || backupUrlFor(payload.conversationId),
         remoteStreams: {},
         startedAt: Date.now(),
         connectedAt: null,
@@ -2438,6 +2466,10 @@ export function ChatApp({ token, user, onUserChange }) {
         });
       }
     };
+    pc.onicecandidateerror = () => {
+      if (pcRef.current !== pc || pc.connectionState === 'connected') return;
+      shareBackupCall();
+    };
     pc.ontrack = (event) => {
       const stream = remoteStreamRef.current || new MediaStream();
       const tracks = event.streams[0]?.getTracks() || (event.track ? [event.track] : []);
@@ -2676,6 +2708,7 @@ export function ChatApp({ token, user, onUserChange }) {
         peer: { name: activeDisplayName, avatarUrl: active.photo || '', accent: 'sky' },
         members: (active.members || []).map(({ alias, ...member }) => ({ ...member, name: member.nickname || member.name })),
         conversationId: active.id,
+        backupUrl: backupUrlFor(active.id),
         localStream: stream,
         remoteStreams: {},
         startedAt: Date.now(),
@@ -2742,6 +2775,7 @@ export function ChatApp({ token, user, onUserChange }) {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       callLogDoneRef.current = false;
+      const backupUrl = backupUrlFor(active.id);
       setCallState({
         status: 'outgoing',
         incoming: false,
@@ -2754,6 +2788,7 @@ export function ChatApp({ token, user, onUserChange }) {
         conversationId: active.id,
         localStream: stream,
         sdp: pc.localDescription || offer,
+        backupUrl,
         startedAt: Date.now(),
         connectedAt: null,
       });
@@ -2762,6 +2797,7 @@ export function ChatApp({ token, user, onUserChange }) {
         conversationId: active.id,
         sdp: pc.localDescription || offer,
         video: Boolean(video),
+        backupUrl,
       });
       if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
       callTimeoutRef.current = window.setTimeout(() => {
@@ -2996,11 +3032,16 @@ export function ChatApp({ token, user, onUserChange }) {
     }
   };
 
+  const backupUrlFor = (conversationId) => {
+    if (!conversationId) return '';
+    const room = `SkyPrepCall-${String(conversationId).replace(/[^a-zA-Z0-9]/g, '')}`;
+    return `https://meet.jit.si/${room}`;
+  };
+
   const shareBackupCall = () => {
     const current = callRef.current;
     if (!current?.conversationId) return '';
-    const room = `SkyPrepCall-${String(current.conversationId).replace(/[^a-zA-Z0-9]/g, '')}`;
-    const url = `https://meet.jit.si/${room}`;
+    const url = current.backupUrl || backupUrlFor(current.conversationId);
     setBackupCall(url);
     socketRef.current?.emit('call:backup', {
       conversationId: current.conversationId,
@@ -3018,7 +3059,8 @@ export function ChatApp({ token, user, onUserChange }) {
   };
 
   const joinBackupCall = () => {
-    if (backupCall) window.open(backupCall, '_blank', 'noopener,noreferrer');
+    const url = backupCall || callRef.current?.backupUrl || '';
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   useEffect(() => {
@@ -3113,13 +3155,14 @@ export function ChatApp({ token, user, onUserChange }) {
     if (!message || message.senderId !== user.id) return;
     if (!window.confirm('Remove this message for everyone?')) return;
     try {
-      await api(`/api/messages/${message.id}`, { method: 'DELETE' });
-      removeCachedMessage(activeId, message.id);
-      setMessages((current) => current.filter((item) => item.id !== message.id));
+      const result = await api(`/api/messages/${message.id}`, { method: 'DELETE' });
+      const tombstone = result?.message || { ...message, ...unsentPatch(message.id) };
+      updateCachedMessage(activeId, tombstone);
+      setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, ...tombstone } : item)));
       setActionMessage(null);
       socketRef.current?.emit('message:deleted', { conversationId: activeId, messageId: message.id });
       loadConversations();
-      showToast('Message unsent.');
+      showToast('Message unsent. Everyone can see it was removed.');
     } catch (err) {
       showToast(err.message);
     }
@@ -3207,6 +3250,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const latestBody = (conversation) => {
     const message = conversation.lastMessage;
     if (!message) return 'Say hello';
+    if (message.kind === 'unsent' || message.deletedAt) return 'Message unsent';
     if (message.kind === 'voice') return `Voice message · ${formatCallDuration(message.meta?.voice?.duration || 0)}`;
     if (message.kind === 'call') {
       const callLog = message.meta?.call;
@@ -3291,7 +3335,7 @@ export function ChatApp({ token, user, onUserChange }) {
       screenSharing={Boolean(call.screenSharing)}
       remoteVideoRef={remoteVideoRef}
       localVideoRef={localVideoRef}
-      backupUrl={backupCall}
+      backupUrl={backupCall || call.backupUrl || ''}
       onBackup={startBackupCall}
       onJoinBackup={joinBackupCall}
     />
@@ -3808,6 +3852,20 @@ export function ChatApp({ token, user, onUserChange }) {
                   }
                   const mine = message.senderId === user.id;
                   const delivery = message.readAt ? 'Seen' : message.deliveredAt ? 'Delivered' : 'Sent';
+                  if (message.kind === 'unsent' || message.deletedAt) {
+                    return (
+                      <div key={message.id} id={`message-${message.id}`} className={`bubble-row ${mine ? 'mine' : ''}`}>
+                        {!mine && <Avatar user={activeIsGroup ? (message.sender || activePeerDisplay) : activePeerDisplay} size={28} />}
+                        <div className={`bubble-wrap ${mine ? 'mine' : ''}`}>
+                          <div className="bubble unsent-bubble">
+                            <Ban size={13} />
+                            <span>{mine ? 'You unsent a message' : 'Message unsent'}</span>
+                            <span className="bubble-time">{formatTime(message.createdAt)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
                   const devotion = message.kind === 'devotion' ? message.meta?.devotion : null;
                   const contact = message.kind === 'contact' ? message.meta?.contact : null;
                   const storyReply = message.kind === 'story' || message.kind === 'story_reaction' ? message.meta?.story : null;
@@ -3848,7 +3906,7 @@ export function ChatApp({ token, user, onUserChange }) {
                               onClick={() => document.getElementById(`message-${message.replyTo.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
                             >
                               <span>{message.replyTo.senderName}</span>
-                              <small>{message.replyTo.body || message.replyTo.fileName || (message.replyTo.kind === 'devotion' ? 'A devotion' : 'A study buddy card')}</small>
+                              <small>{message.replyTo.kind === 'unsent' ? 'Message unsent' : (message.replyTo.body || message.replyTo.fileName || (message.replyTo.kind === 'devotion' ? 'A devotion' : 'A study buddy card'))}</small>
                             </button>
                           )}
                           {devotion && <DevotionCard devotion={devotion} mine={mine} />}
@@ -3977,7 +4035,7 @@ export function ChatApp({ token, user, onUserChange }) {
               <div className="reply-preview">
                 <div>
                   <span>Replying to {replyTo.senderId === user.id ? 'yourself' : memberName(replyTo.senderId, replyTo.sender?.name || activePeer?.name) || 'study buddy'}</span>
-                  <small className="ellipsis">{replyTo.body || replyTo.file?.name || (replyTo.kind === 'devotion' ? 'A devotion' : 'A study buddy card')}</small>
+                  <small className="ellipsis">{replyTo.kind === 'unsent' ? 'Message unsent' : (replyTo.body || replyTo.file?.name || (replyTo.kind === 'devotion' ? 'A devotion' : 'A study buddy card'))}</small>
                 </div>
                 <button type="button" className="icon-btn" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><X size={14} /></button>
               </div>
@@ -5398,7 +5456,7 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
           )}
           {backupUrl && (
             <button type="button" className="call-backup" onClick={onJoinBackup}>
-              <Video size={15} /> Join backup call
+              <Video size={15} /> {incoming ? 'Join backup call' : 'Use backup call'}
             </button>
           )}
           {video && localVideo && !incoming && cameras?.length > 0 && (
