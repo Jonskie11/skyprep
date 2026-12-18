@@ -1263,7 +1263,7 @@ export function ChatApp({ token, user, onUserChange }) {
           const pc = makeGroupPeer(current.conversationId, joinedId);
           stream.getTracks().forEach((track) => pc.addTrack(track, stream));
           groupAudioSendersRef.current.set(joinedId, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
-          if (!stream.getVideoTracks().length) ensureVideoSender(pc);
+          if (current.video && !stream.getVideoTracks().length) ensureVideoSender(pc);
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
           socket.emit('call:offer', {
@@ -2656,7 +2656,7 @@ export function ChatApp({ token, user, onUserChange }) {
         const pc = makeGroupPeer(active.id, member.id);
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
         groupAudioSendersRef.current.set(member.id, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
-        if (!stream.getVideoTracks().length) ensureVideoSender(pc);
+        if (video && !localVideo) ensureVideoSender(pc);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         socketRef.current?.emit('call:offer', {
@@ -2708,7 +2708,7 @@ export function ChatApp({ token, user, onUserChange }) {
       const pc = makePeer(active.id);
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
       audioSenderRef.current = pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null;
-      if (!stream.getVideoTracks().length) ensureVideoSender(pc);
+      if (video && !stream.getVideoTracks().length) ensureVideoSender(pc);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       callLogDoneRef.current = false;
