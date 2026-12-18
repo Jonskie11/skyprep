@@ -3,7 +3,7 @@ name: Deploy SkyPrep AI proxy
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, source]
     paths:
       - 'supabase/functions/gemini-proxy/**'
       - 'supabase/functions/edge-tts/**'
