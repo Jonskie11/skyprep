@@ -1,6 +1,7 @@
 name: Video proxy integration test
 
 on:
+  workflow_dispatch:
   push:
     paths:
       - .github/workflows/video-proxy-test.yml
@@ -59,6 +60,7 @@ jobs:
           d=json.load(open('/tmp/result.json'))
           print('model=', d.get('model'))
           print('error=', d.get('error'))
+          print('attempts=', d.get('attempts'))
           text=d.get('text') or ''
           print('text_chars=', len(text))
           print(text[:700])
