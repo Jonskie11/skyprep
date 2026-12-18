@@ -2661,18 +2661,20 @@ export function ChatApp({ token, user, onUserChange }) {
                       {mutedChats.includes(conversation.id) ? <Bell size={15} /> : <BellOff size={15} />}
                       {mutedChats.includes(conversation.id) ? 'Unmute' : 'Mute'}
                     </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="conversation-menu-danger"
-                      onClick={() => {
-                        setRowMenu('');
-                        setDeleteTarget(conversation);
-                        setDeleteChatOpen(true);
-                      }}
-                    >
-                      <Trash2 size={15} /> Delete chat
-                    </button>
+                    {(!conversation.kind || conversation.kind !== 'group' || conversation.createdBy === user.id) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="conversation-menu-danger"
+                        onClick={() => {
+                          setRowMenu('');
+                          setDeleteTarget(conversation);
+                          setDeleteChatOpen(true);
+                        }}
+                      >
+                        <Trash2 size={15} /> {conversation.kind === 'group' ? 'Delete group' : 'Delete chat'}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
