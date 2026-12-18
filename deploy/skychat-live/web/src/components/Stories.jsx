@@ -32,6 +32,12 @@ const BACKGROUNDS = [
 const EMOJIS = ['✨', '🌤️', '💙', '🙏', '📚', '☕', '🌷', '🫶'];
 const STORY_REACTIONS = ['❤️', '😂', '😮', '😢', '🙏', '🔥'];
 const STORY_DURATION = 10;
+export const STORY_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function storyIsLive(story, now = Date.now()) {
+  const createdAt = new Date(story?.createdAt || 0).getTime();
+  return Number.isFinite(createdAt) && createdAt > 0 && now - createdAt < STORY_TTL_MS;
+}
 
 function backgroundCss(id) {
   return BACKGROUNDS.find((item) => item.id === id)?.css || BACKGROUNDS[0].css;
@@ -162,6 +168,7 @@ export function StoryReplyCard({ story, mine, reaction = '' }) {
 export function StoriesRail({ stories, user, loading, onAdd, onOpen }) {
   const groups = new Map();
   for (const story of stories) {
+    if (!storyIsLive(story)) continue;
     if (!groups.has(story.owner.id)) groups.set(story.owner.id, { owner: story.owner, items: [] });
     groups.get(story.owner.id).items.push(story);
   }

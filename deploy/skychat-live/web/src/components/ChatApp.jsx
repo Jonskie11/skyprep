@@ -68,7 +68,7 @@ import { api, fileUrl, formatBytes, formatTime, setToken } from '../api.js';
 import { connectRealtime } from '../supabaseRealtime.js';
 import { clearSupabaseSession } from '../supabase.js';
 import { Avatar } from './Avatar.jsx';
-import { StoriesRail, StoryComposer, StoryReplyCard, StoryViewer } from './Stories.jsx';
+import { StoriesRail, StoryComposer, StoryReplyCard, StoryViewer, storyIsLive } from './Stories.jsx';
 import { decryptConversation, decryptFile, decryptMessage } from '../e2e.js';
 import { canEditMessage, messageEditRemaining } from '../messageEdit.js';
 import { PinLock } from './PinLock.jsx';
@@ -677,7 +677,7 @@ export function ChatApp({ token, user, onUserChange }) {
     setStoriesLoading(true);
     try {
       const result = await api('/api/stories');
-      setStories(result.stories);
+      setStories(result.stories.filter(storyIsLive));
     } catch {
       setStories([]);
     } finally {
@@ -690,6 +690,29 @@ export function ChatApp({ token, user, onUserChange }) {
     loadConversations();
     loadStories();
   }, [locked, loadConversations, loadStories]);
+
+  useEffect(() => {
+    const pruneExpiredStories = () => {
+      setStories((current) => {
+        const next = current.filter(storyIsLive);
+        return next.length === current.length ? current : next;
+      });
+      setStoryView((current) => {
+        if (!current) return current;
+        const next = current.stories.filter(storyIsLive);
+        if (next.length === current.stories.length) return current;
+        if (!next.length) return null;
+        return { ...current, stories: next, index: Math.min(current.index, next.length - 1) };
+      });
+    };
+    pruneExpiredStories();
+    const timer = window.setInterval(pruneExpiredStories, 30_000);
+    window.addEventListener('focus', pruneExpiredStories);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', pruneExpiredStories);
+    };
+  }, []);
 
   useEffect(() => {
     if (!locked) return;
