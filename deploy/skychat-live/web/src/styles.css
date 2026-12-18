@@ -13,7 +13,7 @@
   --sky-700: #0369a1;
   --ink: #18344c;
   --ink-soft: #47647c;
-  --muted: #71879a;
+  --muted: #526b7f;
   --line: rgba(20, 96, 140, 0.14);
   --surface: rgba(255, 255, 255, 0.72);
   --surface-solid: #ffffff;
@@ -202,8 +202,8 @@ h1, h2, h3, p { margin-top: 0; }
 .bubble-text { margin: 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble-time { display: flex; align-items: center; justify-content: flex-end; gap: 3px; color: var(--muted); font-size: 9.5px; margin-top: 4px; }
 .delivery-status { display: inline-flex; align-items: center; margin-left: 2px; color: var(--muted); }
-.delivery-status.delivered { color: #64748b; }
-.delivery-status.seen { color: #0284c7; }
+.delivery-status.delivered { color: var(--muted); }
+.delivery-status.seen { color: var(--sky-700); }
 :root[data-theme="dark"] .delivery-status.seen { color: #7dd3fc; }
 .edited-label { font-size: 9px; font-style: italic; color: var(--muted); margin-left: 2px; }
 .edit-message-modal { width: min(460px, 100%); }
@@ -1383,3 +1383,222 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
   :root[data-skin="gray"] body,
   :root[data-theme="dark"][data-skin="black"] body { animation: none; }
 }
+
+/* ---------- Theme contrast guards ---------- */
+/* A conversation theme can be light while the app theme is dark, or the
+   reverse. Re-scope the semantic palette on the thread so every word follows
+   the surface directly behind it instead of the app-wide palette. */
+:root[data-theme] .chat-thread[data-chat-tone="light"] {
+  --ink: #18344c;
+  --ink-soft: #3f5b73;
+  --muted: #526b7f;
+  --line: color-mix(in srgb, var(--accent) 16%, transparent);
+  --surface: rgba(255, 255, 255, 0.72);
+  --surface-solid: #ffffff;
+  --sky-50: color-mix(in srgb, var(--accent) 7%, #ffffff);
+  --sky-100: color-mix(in srgb, var(--accent) 14%, #ffffff);
+  --sky-200: color-mix(in srgb, var(--accent) 28%, #ffffff);
+  --sky-300: color-mix(in srgb, var(--accent) 45%, #ffffff);
+  --sky-400: color-mix(in srgb, var(--accent) 68%, #ffffff);
+  --sky-500: var(--accent);
+  --sky-600: color-mix(in srgb, var(--accent) 78%, #0b2540);
+  --sky-700: color-mix(in srgb, var(--accent) 60%, #0b2540);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="dark"] {
+  --ink: #eaf7ff;
+  --ink-soft: #c6deed;
+  --muted: #a6c5d8;
+  --line: color-mix(in srgb, var(--accent-2) 24%, transparent);
+  --surface: rgba(10, 35, 52, 0.78);
+  --surface-solid: #0b2437;
+  --sky-50: #0a2233;
+  --sky-100: #0d2a3f;
+  --sky-200: #123a54;
+  --sky-300: #1b5574;
+  --sky-400: var(--accent-2);
+  --sky-500: var(--accent-2);
+  --sky-600: color-mix(in srgb, var(--accent-2) 74%, #ffffff);
+  --sky-700: color-mix(in srgb, var(--accent-2) 42%, #ffffff);
+  color: var(--ink);
+}
+
+/* Light conversation tone: force light chrome and dark words even when the
+   app shell is using the black theme. */
+:root[data-theme] .chat-thread[data-chat-tone="light"] .thread-head,
+:root[data-theme] .chat-thread[data-chat-tone="light"] .composer {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: var(--line);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="light"] .composer-input {
+  background: #ffffff;
+  border-color: var(--line);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="light"] .bubble {
+  background: #ffffff;
+  border-color: var(--line);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="light"] .bubble.mine {
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 11%, #ffffff), color-mix(in srgb, var(--accent) 23%, #ffffff));
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="light"] .typing-bubble,
+:root[data-theme] .chat-thread[data-chat-tone="light"] .attachment-chip,
+:root[data-theme] .chat-thread[data-chat-tone="light"] .attachment-file-icon,
+:root[data-theme] .chat-thread[data-chat-tone="light"] .reply-preview {
+  background: #ffffff;
+  border-color: var(--line);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="light"] .reply-quote {
+  background: color-mix(in srgb, var(--accent) 9%, #ffffff);
+  border-color: var(--sky-400);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="light"] .thread-search {
+  background: #ffffff;
+  color: var(--muted);
+}
+:root[data-theme] .chat-thread[data-chat-tone="light"] .reaction-pill {
+  background: color-mix(in srgb, var(--sky-50) 78%, #ffffff);
+  border-color: var(--line);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="light"] .reaction-pill.mine {
+  background: color-mix(in srgb, var(--sky-500) 15%, #ffffff);
+  border-color: color-mix(in srgb, var(--sky-500) 40%, var(--line));
+}
+:root[data-theme] .chat-thread[data-chat-tone="light"] .shared-devotion {
+  background: linear-gradient(155deg, #ecfaff, #dff4ff);
+  border-color: rgba(14, 165, 233, 0.22);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="light"] .shared-devotion > strong { color: #0c4a6e; }
+:root[data-theme] .chat-thread[data-chat-tone="light"] .shared-devotion blockquote { color: #14526e; }
+:root[data-theme] .chat-thread[data-chat-tone="light"] .shared-devotion p { color: var(--ink); }
+:root[data-theme] .chat-thread[data-chat-tone="light"] .thread-error {
+  background: rgba(255, 228, 234, 0.8);
+  border-color: rgba(192, 38, 74, 0.18);
+  color: #b4234b;
+}
+
+/* Keep the named light themes recognisable after the generic light-tone rules. */
+:root[data-theme] .chat-thread[data-chat-theme="love"] .thread-head,
+:root[data-theme] .chat-thread[data-chat-theme="love"] .composer {
+  background: rgba(255, 248, 251, 0.94);
+  border-color: rgba(190, 18, 60, 0.14);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-theme="love"] .composer-input { background: #fffafc; color: var(--ink); }
+:root[data-theme] .chat-thread[data-chat-theme="love"] .bubble {
+  background: #fff7fa;
+  border-color: rgba(190, 18, 60, 0.13);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-theme="love"] .bubble.mine {
+  background: linear-gradient(145deg, #ffd9e5, #ffc2d5);
+  border-color: rgba(244, 63, 94, 0.28);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-theme="gray"] .thread-head,
+:root[data-theme] .chat-thread[data-chat-theme="gray"] .composer {
+  background: rgba(249, 250, 252, 0.94);
+  border-color: rgba(51, 65, 85, 0.14);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-theme="gray"] .composer-input { background: #fbfcfd; color: var(--ink); }
+:root[data-theme] .chat-thread[data-chat-theme="gray"] .bubble {
+  background: #f8fafc;
+  border-color: rgba(51, 65, 85, 0.12);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-theme="gray"] .bubble.mine {
+  background: linear-gradient(145deg, #dfe5ec, #cbd5e1);
+  border-color: rgba(71, 85, 105, 0.24);
+  color: var(--ink);
+}
+
+/* Dark conversation tone: force dark chrome and light words even when the app
+   shell is still using a light theme. */
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .bubble { color: var(--ink); }
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .typing-bubble,
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .attachment-chip,
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .attachment-file-icon,
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .reply-preview,
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .thread-search {
+  background: rgba(11, 38, 58, 0.9);
+  border-color: var(--line);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .reply-quote {
+  background: rgba(11, 52, 76, 0.82);
+  border-color: var(--sky-400);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .reaction-pill {
+  background: color-mix(in srgb, var(--sky-500) 16%, #0b2437);
+  border-color: var(--line);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .reaction-pill.mine {
+  background: color-mix(in srgb, var(--sky-500) 28%, #0b2437);
+  border-color: color-mix(in srgb, var(--sky-500) 46%, var(--line));
+}
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .shared-devotion {
+  background: linear-gradient(155deg, #0b3048, #0a2437);
+  border-color: rgba(56, 189, 248, 0.2);
+  color: var(--ink);
+}
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .shared-devotion > strong,
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .shared-devotion blockquote { color: #d8f1ff; }
+:root[data-theme] .chat-thread[data-chat-tone="dark"] .shared-devotion p { color: var(--ink); }
+
+/* Dark app chrome: fix hard-coded light-theme text that would otherwise sit
+   on a dark surface with insufficient contrast. */
+:root[data-theme="dark"] .sheet-preview p { color: var(--ink-soft); }
+:root[data-theme="dark"] .devotion-pick strong { color: var(--ink); }
+:root[data-theme="dark"] .devotion-preview strong { color: #e6f4ff; }
+:root[data-theme="dark"] .devotion-preview p { color: #c6deed; }
+:root[data-theme="dark"] .buddy-code-mine strong,
+:root[data-theme="dark"] .buddy-code-chip code { color: #bae6fd; }
+:root[data-theme="dark"] .story-preview-empty { color: #a6c5d8; }
+:root[data-theme="dark"] .qr-error { color: #fca5a5; }
+:root[data-theme="dark"] .buddy-add.added { color: #86efac; }
+:root[data-theme="dark"] .e2e-badge {
+  background: rgba(6, 78, 59, 0.55);
+  border-color: rgba(134, 239, 172, 0.3);
+  color: #86efac;
+}
+:root[data-theme="dark"] .pin-badge {
+  background: rgba(8, 47, 73, 0.75);
+  border-color: rgba(125, 211, 252, 0.3);
+  color: #bae6fd;
+}
+:root[data-theme="dark"] .story-ring.add-ring {
+  background: rgba(11, 38, 58, 0.9);
+  border-color: var(--sky-400);
+  color: var(--sky-700);
+}
+:root[data-theme="dark"] .story-kind-tabs button.active {
+  background: rgba(14, 165, 233, 0.24);
+  border-color: rgba(125, 211, 252, 0.42);
+  color: #bae6fd;
+}
+:root[data-theme="dark"] .devotion-pick.active {
+  background: rgba(14, 165, 233, 0.24);
+  border-color: rgba(125, 211, 252, 0.42);
+}
+:root[data-theme="dark"] .devotion-pick.active span { color: #bae6fd; }
+:root[data-theme="dark"] .devotion-pick.active strong { color: var(--ink); }
+:root[data-theme="dark"] .sheet-actions button:hover,
+:root[data-theme="dark"] .quick-reactions button:hover {
+  background: rgba(14, 165, 233, 0.24);
+  border-color: rgba(125, 211, 252, 0.42);
+  color: #bae6fd;
+}
+
+:root[data-theme="dark"] .group-leave-btn { color: #ff9db4; }
