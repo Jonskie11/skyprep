@@ -76,7 +76,7 @@ import { canEditMessage, messageEditRemaining } from '../messageEdit.js';
 import { PinLock } from './PinLock.jsx';
 import { clearTrustedDevice } from '../chatPin.js';
 import { ChatBackground, BACKGROUND_PRESETS, preparePhoto } from './ChatBackground.jsx';
-import { NoteCloud, ProfilePanel } from './ProfilePanel.jsx';
+import { ProfilePanel } from './ProfilePanel.jsx';
 import { NoteSheet } from './NoteSheet.jsx';
 import { ProfileNoteComposer } from './ProfileNoteComposer.jsx';
 import { playChatChime, playReactionPop, playTypingTone, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
@@ -3199,12 +3199,6 @@ export function ChatApp({ token, user, onUserChange }) {
                       size={44}
                     />
                   </button>
-                  {conversation.kind !== 'group' && (
-                    <NoteCloud
-                      note={conversation.peer?.note}
-                      onClick={conversation.peer?.id ? () => setNoteSheetId(conversation.peer.id) : undefined}
-                    />
-                  )}
                   {conversation.kind !== 'group' && isActiveNow(conversation.peer?.lastSeenAt) && (
                     <span className="presence-dot" title="Active now" aria-label="Active now" />
                   )}
