@@ -208,3 +208,7 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - SkyChat calls use short-lived Cloudflare TURN credentials from the `skyprep-turn` Worker at `https://skyprep-turn.skyprep-turn.workers.dev/turn-credentials`. The Worker verifies the Supabase access token before calling Cloudflare's `rtc.live.cloudflare.com` credential endpoint.
 - The web build reads `VITE_TURN_API`; `warmTurnServers()` in `deploy/skychat-live/web/src/components/ChatApp.jsx` fetches and caches `iceServers` for 12 hours. Metered TURN variables are no longer used.
 - Worker source lives in `deploy/skychat-live/worker/`. Set `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` as Worker secrets; never commit the TURN secret.
+
+### Saved message removal (2026-12-18)
+
+- SkyChat bookmarks are stored per conversation as `skychat.saved.<conversationId>` in local storage. The Saved messages modal now has a per-item unsave button and a `Clear all` action, so a bookmark can be removed even when the original message is outside the 500-message load window or has been deleted. Helpers live in `deploy/skychat-live/web/src/savedMessages.js`; keep them pure so the removal behavior stays testable.
