@@ -143,3 +143,9 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 ### v1.14.9 (2026-12-18)
 
 - Neural voice warmup now preloads only the built-in voice selected in Settings instead of all four voice presets. The model still warms in the background for a fast first Listen; question audio is generated on demand and only the next question is prefetched during playback.
+
+### Message editing and Home default (2026-12-18)
+
+- SkyChat text messages can be edited by their sender for 10 minutes. The client rule lives in `deploy/skychat-live/web/src/messageEdit.js`; the database enforces it through the `edit_message` RPC and the `messages.edited_at` column. Edits emit `message:updated` over Realtime. Devotions, contact cards, calls, and encrypted messages are intentionally not editable.
+- Supabase migrations now deploy through the Management API in `.github/workflows/deploy-supabase.yml`. Keep migration files idempotent because the workflow applies every file on a migration or function deploy.
+- The PWA manifest uses `start_url: "./#/"`, and onboarding completion/skip sets the hash to `#/`, so Home is the default page after install and first-run setup.
