@@ -26,7 +26,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release upload v1.16.12 \
+          gh release upload v1.16.12 --repo Sky-Prep/skyprep \
             /tmp/SkyPrep-Desktop-win64-20261218n.zip \
             /tmp/SkyPrep-Desktop-win32-20261218n.zip \
             --clobber
