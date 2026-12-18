@@ -47,6 +47,7 @@ const appAuthBase = (() => {
 export const APP_AUTH_URL = appAuthBase;
 export const GOOGLE_AUTH_URL = `${APP_AUTH_URL}/?auth=google`;
 export const SESSION_KEY = 'skyprep.skychat.session';
+const CHAT_VERSION = '2026-12-08-1';
 
 export interface SkyAccount {
   id: string;
@@ -238,6 +239,7 @@ export async function fetchAccount(token: string): Promise<SkyAccount> {
 export function chatUrl(theme?: 'light' | 'dark', accent?: string, background?: string, skin?: string): string {
   const url = new URL(`${SKYCHAT_URL.replace(/\/$/, '')}/`);
   url.searchParams.set('embed', 'skyprep');
+  url.searchParams.set('v', CHAT_VERSION);
   if (typeof window !== 'undefined') url.searchParams.set('parent', window.location.origin);
   if (theme) url.searchParams.set('theme', theme);
   if (accent) url.searchParams.set('accent', accent);
