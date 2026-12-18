@@ -5,6 +5,7 @@ import {
   synthesizeSpeech,
   ttsConfigured,
   ttsEngineLabel,
+  warmTts,
 } from './tts';
 
 afterEach(() => {
@@ -121,6 +122,16 @@ describe('tts settings', () => {
     );
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('warms the Edge voice service before playback', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await warmTts(DEFAULT_TTS_SETTINGS);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/health$/);
   });
 
   it('resolves a relative audio link from the proxy', async () => {

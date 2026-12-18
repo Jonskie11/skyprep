@@ -11,6 +11,7 @@ import {
   synthesizeSpeech,
   ttsConfigured,
   ttsEngineLabel,
+  warmTts,
   type TtsEngine,
   type TtsSettings,
   type TtsVoice,
@@ -403,6 +404,8 @@ export function AudioRunthrough({
 
   useEffect(() => {
     if (!canPlay) return undefined;
+    void warmTts({ ...tts, engine });
+    prefetchQuestion(index + 1, engine);
     const timer = window.setTimeout(() => {
       if (engine === 'device') speak(index);
       else void playStudio(index);
@@ -411,6 +414,8 @@ export function AudioRunthrough({
       window.clearTimeout(timer);
       abortRef.current?.abort();
       abortRef.current = null;
+      prefetchRef.current?.abort();
+      prefetchRef.current = null;
       if (deviceSupported) window.speechSynthesis.cancel();
       clearAudio();
     };

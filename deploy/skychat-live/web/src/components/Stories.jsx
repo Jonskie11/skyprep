@@ -170,12 +170,18 @@ export function StoriesRail({ stories, user, loading, onAdd, onOpen }) {
           <span className="story-ring add-ring"><span className="story-avatar">{user.name?.[0]?.toUpperCase() || '?'}</span><span className="story-plus"><Plus size={12} /></span></span>
           <span className="story-name">Your story</span>
         </button>
-        {ordered.map((group) => (
-          <button type="button" key={group.owner.id} className="story-bubble" onClick={() => onOpen(group.items, 0)}>
-            <span className="story-ring"><span className="story-avatar"><Avatar user={group.owner} size={44} /></span></span>
-            <span className="story-name">{group.owner.id === user.id ? 'You' : group.owner.name?.split(' ')[0]}</span>
-          </button>
-        ))}
+        {ordered.map((group) => {
+          const viewed = group.owner.id !== user.id && group.items.every((item) => item.viewed);
+          return (
+            <button type="button" key={group.owner.id} className="story-bubble" onClick={() => onOpen(group.items, 0)}>
+              <span className={`story-ring ${viewed ? 'viewed' : ''}`}>
+                <span className="story-avatar"><Avatar user={group.owner} size={44} /></span>
+                {viewed && <span className="story-viewed"><Check size={10} /></span>}
+              </span>
+              <span className="story-name">{group.owner.id === user.id ? 'You' : group.owner.name?.split(' ')[0]}</span>
+            </button>
+          );
+        })}
         {loading && <span className="story-loading"><LoaderCircle size={15} className="spin" /></span>}
       </div>
       <p className="stories-note">Public to your study buddies, or choose specific people · 24 hours</p>
@@ -192,6 +198,7 @@ export function StoryViewer({
   onReply,
   onStartChat,
   onReactionsChange,
+  onViewed,
 }) {
   const [index, setIndex] = useState(startIndex);
   const [paused, setPaused] = useState(false);
@@ -218,17 +225,19 @@ export function StoryViewer({
   }, [story?.id, story?.reactions]);
 
   useEffect(() => {
-    if (!story || mine) return undefined;
-    api(`/api/stories/${story.id}/view`, { method: 'POST' }).catch(() => {});
+    if (!story || mine || story.viewed) return undefined;
+    api(`/api/stories/${story.id}/view`, { method: 'POST' })
+      .then(() => onViewed?.(story.id))
+      .catch(() => {});
     return undefined;
-  }, [story?.id, mine]);
+  }, [story?.id, story?.viewed, mine, onViewed]);
 
   useEffect(() => {
-    if (!story || paused || story.kind === 'music' || insightsOpen || replyFocused) return undefined;
+    if (!story || paused || insightsOpen || replyFocused) return undefined;
     const timer = window.setTimeout(() => {
       if (index < stories.length - 1) setIndex(index + 1);
       else onClose();
-    }, 6000);
+    }, 10_000);
     return () => window.clearTimeout(timer);
   }, [index, paused, story, stories.length, onClose, insightsOpen, replyFocused]);
 

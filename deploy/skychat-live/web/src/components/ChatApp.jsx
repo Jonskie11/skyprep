@@ -1514,6 +1514,14 @@ export function ChatApp({ token, user, onUserChange }) {
       : current));
   };
 
+  const markStoryViewed = useCallback((storyId) => {
+    const patch = (story) => (story.id === storyId ? { ...story, viewed: true } : story);
+    setStories((current) => current.map(patch));
+    setStoryView((current) => (current
+      ? { ...current, stories: current.stories.map(patch) }
+      : current));
+  }, []);
+
   const startStoryChat = async (person) => {
     if (!person?.id) return;
     try {
@@ -3797,7 +3805,7 @@ export function ChatApp({ token, user, onUserChange }) {
           initial={storyDraft}
           onClose={() => { setStoryComposer(false); setStoryDraft(null); }}
           onCreated={(story) => {
-            setStories((current) => [story, ...current]);
+            setStories((current) => [...current, story]);
             setStoryDraft(null);
           }}
         />
@@ -3812,6 +3820,7 @@ export function ChatApp({ token, user, onUserChange }) {
             onReply={replyToStory}
             onStartChat={startStoryChat}
             onReactionsChange={updateStoryReactions}
+            onViewed={markStoryViewed}
             onDelete={async (story) => {
               try {
                 await api(`/api/stories/${story.id}`, { method: 'DELETE' });

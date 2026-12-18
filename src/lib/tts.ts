@@ -1,4 +1,4 @@
-import { BUILTIN_VOICES } from './kokoro';
+import { BUILTIN_VOICES, preloadBuiltinVoice } from './kokoro';
 import { SUPABASE_URL } from './supabase';
 
 export { BUILTIN_VOICES };
@@ -422,6 +422,38 @@ export async function synthesizeSpeech(
   const blob = await response.blob();
   remember(key, blob);
   return blob;
+}
+
+let warmKey = '';
+let warmUntil = 0;
+let warmPromise: Promise<void> | null = null;
+
+/** Warms the selected studio engine so the first Listen does not pay the cold-start cost. */
+export function warmTts(settings: TtsSettings): Promise<void> {
+  if (settings.engine === 'builtin') {
+    return preloadBuiltinVoice(undefined, [settings.builtinVoice]).catch(() => {});
+  }
+  if (settings.engine !== 'edge') return Promise.resolve();
+  const base = edgeBaseUrl(settings);
+  if (warmKey === base && Date.now() < warmUntil) return Promise.resolve();
+  if (warmPromise) return warmPromise;
+  warmKey = base;
+  warmPromise = fetchTts(
+    `${base}/health`,
+    { method: 'GET' },
+    8_000,
+    'The Edge voice service took too long to warm up.',
+    'Could not reach the Edge voice service.'
+  )
+    .then((response) => {
+      if (!response.ok) throw new Error('The Edge voice service is not ready.');
+    })
+    .catch(() => {})
+    .finally(() => {
+      warmUntil = Date.now() + 5 * 60_000;
+      warmPromise = null;
+    });
+  return warmPromise;
 }
 
 export async function testTts(settings: TtsSettings, onProgress?: (message: string) => void): Promise<string> {

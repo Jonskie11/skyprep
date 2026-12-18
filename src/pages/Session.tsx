@@ -27,6 +27,7 @@ import type { Attempt, AttemptItem, Question, StudySession } from '../types';
 import { attemptScore } from '../lib/selection';
 import { formatTime, pct, plural, uid } from '../lib/utils';
 import { playFeedback } from '../lib/sound';
+import { loadTtsSettings, ttsConfigured, warmTts } from '../lib/tts';
 import { SourceViewer } from '../components/SourceViewer';
 import { ReviewList } from '../components/ReviewList';
 import { AudioRunthrough } from '../components/AudioRunthrough';
@@ -107,6 +108,12 @@ export function SessionPage() {
       .map((id) => state.questions.find((q) => q.id === id))
       .filter((q): q is Question => Boolean(q));
   }, [session, state.questions]);
+
+  useEffect(() => {
+    if (!questions.length) return;
+    const settings = loadTtsSettings();
+    if (ttsConfigured(settings)) void warmTts(settings);
+  }, [questions.length]);
 
   const isExam = session?.mode === 'exam';
   const isFlashcard = session?.mode === 'flashcard';

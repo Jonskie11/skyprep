@@ -157,6 +157,18 @@ async function storyReactionsByStoryIds(client, ids) {
   return grouped;
 }
 
+async function storyViewsByStoryIds(client, ids, userId) {
+  const unique = [...new Set((ids || []).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const { data, error } = await client
+    .from('story_views')
+    .select('story_id, viewed_at')
+    .in('story_id', unique)
+    .eq('user_id', userId);
+  if (error) return new Map();
+  return new Map((data || []).map((row) => [row.story_id, row.viewed_at]));
+}
+
 async function hydrateMessages(client, rows) {
   const list = rows || [];
   if (!list.length) return [];
@@ -233,6 +245,7 @@ async function hydrateStories(client, rows) {
   const owners = await profilesByIds(client, list.map((row) => row.owner_id));
   const files = await filesByIds(client, list.map((row) => row.file_id));
   const reactions = await storyReactionsByStoryIds(client, list.map((row) => row.id));
+  const views = await storyViewsByStoryIds(client, list.map((row) => row.id), me);
   return Promise.all(list.map(async (row) => {
     const storyReactions = reactions.get(row.id) || [];
     const visibleReactions = row.owner_id === me
@@ -252,6 +265,8 @@ async function hydrateStories(client, rows) {
       audience: row.audience === 'selected' ? 'selected' : 'buddies',
       audienceIds: Array.isArray(row.audience_ids) ? row.audience_ids : [],
       reactions: storyReactionSummary(visibleReactions, me),
+      viewed: views.has(row.id),
+      viewedAt: views.get(row.id) || null,
       file: await filePayload(client, files.get(row.file_id)),
       createdAt: row.created_at,
       expiresAt: new Date(new Date(row.created_at).getTime() + 24 * 60 * 60 * 1000).toISOString(),
@@ -438,7 +453,7 @@ async function apiStories(method, id, form) {
     const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const { data, error } = await client.from('stories').select('*').gte('created_at', cutoff).order('created_at', { ascending: false }).limit(80);
     if (error) throw new Error(error.message);
-    return { stories: await hydrateStories(client, data) };
+    return { stories: await hydrateStories(client, [...(data || [])].reverse()) };
   }
   if (method === 'DELETE') {
     const { data: story, error } = await client.from('stories').select('*').eq('id', id).maybeSingle();
