@@ -81,6 +81,7 @@ import { NoteCloud, ProfilePanel } from './ProfilePanel.jsx';
 import { NoteSheet } from './NoteSheet.jsx';
 import { ProfileNoteComposer } from './ProfileNoteComposer.jsx';
 import { playChatChime, playReactionPop, playTypingTone, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
+import { isActiveNow, presenceLabel, usePresenceClock } from '../presence.js';
 import { APP_THEMES, applyAppTheme, readAppTheme, saveAppTheme } from '../themes.js';
 import {
   BuddyQrPanel,
@@ -110,11 +111,6 @@ function isTestProfile(person) {
   const email = String(person?.email || '').toLowerCase();
   const name = String(person?.name || '').toLowerCase();
   return email.startsWith('skyprep.test') || email.startsWith('skyprep_test') || name.includes('skyprep test');
-}
-
-function isActiveNow(lastSeenAt) {
-  const seen = new Date(lastSeenAt || 0).getTime();
-  return Number.isFinite(seen) && seen > 0 && Date.now() - seen < 120000;
 }
 
 function firstGrapheme(value) {
@@ -355,6 +351,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [storyDraft, setStoryDraft] = useState(null);
   const [storyView, setStoryView] = useState(null);
   const [call, setCall] = useState(null);
+  usePresenceClock();
   const [callMinimized, setCallMinimized] = useState(false);
   const [embeddedActive, setEmbeddedActive] = useState(!embedded);
   const [cameras, setCameras] = useState([]);
@@ -3543,8 +3540,12 @@ export function ChatApp({ token, user, onUserChange }) {
                       size={44}
                     />
                   </button>
-                  {conversation.kind !== 'group' && isActiveNow(conversation.peer?.lastSeenAt) && (
-                    <span className="presence-dot" title="Active now" aria-label="Active now" />
+                  {conversation.kind !== 'group' && conversation.peer?.lastSeenAt && (
+                    <span
+                      className={`presence-dot${isActiveNow(conversation.peer.lastSeenAt) ? '' : ' offline'}`}
+                      title={presenceLabel(conversation.peer.lastSeenAt)}
+                      aria-label={presenceLabel(conversation.peer.lastSeenAt)}
+                    />
                   )}
                   {conversation.kind !== 'group' && conversation.peer?.note && (
                     <NoteCloud
@@ -3569,6 +3570,9 @@ export function ChatApp({ token, user, onUserChange }) {
                       <small>{conversation.lastMessage ? formatTime(conversation.lastMessage.createdAt) : ''}</small>
                     </span>
                     <span className="conversation-last">{conversation.blocked ? 'Blocked contact' : latestBody(conversation)}</span>
+                    {conversation.kind !== 'group' && conversation.peer?.lastSeenAt && !isActiveNow(conversation.peer.lastSeenAt) && (
+                      <span className="conversation-presence">{presenceLabel(conversation.peer.lastSeenAt)}</span>
+                    )}
                   </span>
                 </button>
               </div>
@@ -3678,14 +3682,18 @@ export function ChatApp({ token, user, onUserChange }) {
                   aria-label={`View ${activeDisplayName}'s profile`}
                 >
                   <Avatar user={activeAvatar} size={40} />
-                  {isActiveNow(activePeer?.lastSeenAt) && (
-                    <span className="presence-dot" title="Active now" aria-label="Active now" />
+                  {activePeer?.lastSeenAt && (
+                    <span
+                      className={`presence-dot${isActiveNow(activePeer.lastSeenAt) ? '' : ' offline'}`}
+                      title={presenceLabel(activePeer.lastSeenAt)}
+                      aria-label={presenceLabel(activePeer.lastSeenAt)}
+                    />
                   )}
                 </div>
               )}
               <div className="thread-title">
                 <strong>{activeDisplayName}</strong>
-                <span>{typing || (activeIsGroup ? `${active.members?.length || 1} members` : (isActiveNow(activePeer?.lastSeenAt) ? 'Active now' : (activePeer?.email || 'Private conversation')))}</span>
+                <span>{typing || (activeIsGroup ? `${active.members?.length || 1} members` : presenceLabel(activePeer?.lastSeenAt))}</span>
               </div>
               <div className="thread-actions">
                 {!embedded && <span className="pin-badge" title="This chat is locked with your 4-digit PIN."><LockKeyhole size={11} /> PIN protected</span>}

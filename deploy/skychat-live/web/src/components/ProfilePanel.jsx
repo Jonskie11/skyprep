@@ -15,12 +15,8 @@ import {
 } from 'lucide-react';
 import { api } from '../api.js';
 import { Avatar } from './Avatar.jsx';
+import { isActiveNow, presenceLabel, usePresenceClock } from '../presence.js';
 import { preparePhoto } from './ChatBackground.jsx';
-
-function isActiveNow(lastSeenAt) {
-  const seen = new Date(lastSeenAt || 0).getTime();
-  return Number.isFinite(seen) && seen > 0 && Date.now() - seen < 120000;
-}
 
 export function NoteCloud({ note, onClick, label = 'Profile note', className = 'profile-note-cloud' }) {
   if (!note) return null;
@@ -59,6 +55,7 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
   const [saving, setSaving] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
+  usePresenceClock();
   const coverRef = useRef(null);
   const avatarRef = useRef(null);
   const isMe = userId === me.id || profile?.isMe === true;
@@ -252,8 +249,12 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
                 <span className="profile-avatar-wrap">
                   <Avatar user={displayProfile} size={86} />
                   <NoteCloud note={note} onClick={isMe ? onOpenNote : (onOpenNoteDetail ? () => onOpenNoteDetail(userId) : undefined)} />
-                  {!isMe && isActiveNow(profile?.lastSeenAt) && (
-                    <span className="presence-dot" title="Active now" aria-label="Active now" />
+                  {!isMe && profile?.lastSeenAt && (
+                    <span
+                      className={`presence-dot${isActiveNow(profile.lastSeenAt) ? '' : ' offline'}`}
+                      title={presenceLabel(profile.lastSeenAt)}
+                      aria-label={presenceLabel(profile.lastSeenAt)}
+                    />
                   )}
                   {isMe && (
                     <>
@@ -286,6 +287,11 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOp
                     <h2>{displayProfile.name || (isMe ? 'Your profile' : 'Study buddy')}</h2>
                     {isMe && <span className="profile-own-badge">You</span>}
                   </div>
+                  {!isMe && (
+                    <p className={`profile-presence${isActiveNow(profile?.lastSeenAt) ? ' online' : ''}`}>
+                      {presenceLabel(profile?.lastSeenAt)}
+                    </p>
+                  )}
                   {isMe ? (
                     <p className="profile-hint">This is how your study buddies see you. Choose exactly what they can see below.</p>
                   ) : (

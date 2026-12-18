@@ -2496,11 +2496,13 @@ summary { outline-offset: 2px; }
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  border: 1.5px solid color-mix(in srgb, var(--accent) 35%, var(--line));
-  background: transparent;
-  transition: transform .16s ease, background .16s ease;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  transition: transform .16s ease, background .16s ease, box-shadow .16s ease;
 }
-.pin-dot.filled { background: var(--accent); transform: scale(1.12); border-color: var(--accent); }
+.pin-dot.filled { background: var(--accent); transform: scale(1.12); border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+:root[data-theme="dark"] .pin-dot { background: rgba(230, 244, 255, .16); border-color: rgba(186, 230, 253, .7); box-shadow: inset 0 0 0 1px rgba(230, 244, 255, .08); }
+:root[data-theme="dark"] .pin-dot.filled { background: linear-gradient(145deg, #7dd3fc, #38bdf8); border-color: transparent; box-shadow: 0 0 0 2px rgba(56, 189, 248, .3), 0 0 14px rgba(56, 189, 248, .55); }
 .pin-pad {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
