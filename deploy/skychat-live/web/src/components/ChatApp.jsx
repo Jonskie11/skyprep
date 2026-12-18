@@ -3019,7 +3019,7 @@ export function ChatApp({ token, user, onUserChange }) {
                 setBuddyProfileId(user.id);
               }}
             >
-              <UserRound size={15} /> View & edit profile
+              <UserRound size={15} /> Edit profile, photos & verse
             </button>
             <button
               type="button"

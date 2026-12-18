@@ -50,7 +50,6 @@ export function NoteCloud({ note, onClick, label = 'Profile note' }) {
 }
 
 export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUserChange, onToast }) {
-  const isMe = userId === me.id;
   const [profile, setProfile] = useState(null);
   const [form, setForm] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -64,6 +63,7 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUs
   const [replyBusy, setReplyBusy] = useState(false);
   const coverRef = useRef(null);
   const avatarRef = useRef(null);
+  const isMe = userId === me.id || profile?.isMe === true;
 
   useEffect(() => {
     let cancelled = false;
@@ -77,14 +77,17 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUs
         setProfile(next);
         if (next) {
           setForm({
+            avatarUrl: next.avatarUrl || '',
             coverUrl: next.coverUrl || '',
             bio: next.bio || '',
+            memoryVerse: next.memoryVerse || '',
             school: next.school || '',
             course: next.course || '',
             note: next.note || '',
             notePrivacy: next.notePrivacy || 'buddies',
             showEmail: next.showEmail !== false,
             showBio: next.showBio !== false,
+            showVerse: next.showVerse !== false,
             showSchool: next.showSchool !== false,
             showCourse: next.showCourse !== false,
           });
@@ -355,11 +358,17 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUs
                         <input className="input" maxLength={80} placeholder="Course or program" {...field('course')} />
                       </label>
                     </div>
-                    <button type="button" className="btn btn-ghost profile-photo-button" onClick={() => avatarRef.current?.click()} disabled={avatarBusy}>
-                      {avatarBusy ? <LoaderCircle size={14} className="spin" /> : <Camera size={14} />}
-                      {avatarBusy ? 'Preparing…' : 'Change profile picture'}
-                    </button>
-                    <p className="profile-hint">Tap the camera on your photo or the cover button to change your pictures.</p>
+                    <div className="profile-photo-actions">
+                      <button type="button" className="btn btn-ghost profile-photo-button" onClick={() => avatarRef.current?.click()} disabled={avatarBusy}>
+                        {avatarBusy ? <LoaderCircle size={14} className="spin" /> : <Camera size={14} />}
+                        {avatarBusy ? 'Preparing…' : 'Change profile picture'}
+                      </button>
+                      <button type="button" className="btn btn-ghost profile-photo-button" onClick={() => coverRef.current?.click()} disabled={coverBusy}>
+                        {coverBusy ? <LoaderCircle size={14} className="spin" /> : <ImagePlus size={14} />}
+                        {coverBusy ? 'Preparing…' : cover ? 'Change cover photo' : 'Add cover photo'}
+                      </button>
+                    </div>
+                    <p className="profile-hint">Photos, about you, and your verse are saved when you tap Save changes below.</p>
                   </div>
 
                   <div className="profile-section">
@@ -488,19 +497,19 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUs
                   </div>
                 )}
 
-              <div className="profile-panel-foot">
-                {isMe ? (
-                  <button type="button" className="btn btn-primary" onClick={() => void saveProfile()} disabled={saving || !form}>
-                    {saving ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}
-                    {saving ? 'Saving…' : 'Save profile'}
-                  </button>
-                ) : (
-                  <button type="button" className="btn btn-primary" onClick={() => onOpenChat?.(displayProfile.id)}>
-                    <MessageCircle size={15} /> Message {displayProfile.name?.split(' ')[0] || 'study buddy'}
-                  </button>
-                )}
-              </div>
             </>
+          )}
+        </div>
+        <div className="profile-panel-foot">
+          {isMe ? (
+            <button type="button" className="btn btn-primary" onClick={() => void saveProfile()} disabled={saving || !form}>
+              {saving ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}
+              {saving ? 'Saving…' : 'Save changes'}
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primary" onClick={() => onOpenChat?.(displayProfile.id)}>
+              <MessageCircle size={15} /> Message {displayProfile.name?.split(' ')[0] || 'study buddy'}
+            </button>
           )}
         </div>
       </section>

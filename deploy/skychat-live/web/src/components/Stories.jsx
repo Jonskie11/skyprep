@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -178,29 +178,40 @@ export function StoriesRail({ stories, user, loading, note, noteExpiresAt, onAdd
     ? Math.max(1, Math.ceil((new Date(noteExpiresAt).getTime() - Date.now()) / 3600000))
     : 24;
   const notePreview = liveNote.length > 16 ? `${liveNote.slice(0, 16)}…` : liveNote;
+  const ownGroup = ordered.find((group) => group.owner.id === user.id);
+  const noteButton = (
+    <button
+      type="button"
+      className="story-self-note"
+      onClick={onNote}
+      title={liveNote ? `${liveNote} · ${noteHoursLeft}h left` : 'Add a note for 24 hours'}
+      aria-label={liveNote ? 'Replace your profile note' : 'Add a profile note'}
+    >
+      <span className="story-self-note-cloud">
+        <Sparkles size={10} />
+        <strong>{liveNote ? notePreview : 'Add note'}</strong>
+      </span>
+    </button>
+  );
+  const yourStoryButton = (
+    <button type="button" className="story-bubble mine" onClick={onAdd}>
+      <span className="story-ring add-ring"><span className="story-avatar"><Avatar user={user} size={44} /></span><span className="story-plus"><Plus size={12} /></span></span>
+      <span className="story-name">Your story</span>
+    </button>
+  );
   return (
     <div className="stories-rail-wrap">
       <div className="stories-rail">
-        <button type="button" className="story-bubble mine" onClick={onAdd}>
-          <span className="story-ring add-ring"><span className="story-avatar"><Avatar user={user} size={44} /></span><span className="story-plus"><Plus size={12} /></span></span>
-          <span className="story-name">Your story</span>
-        </button>
-        <button
-          type="button"
-          className={`story-note-cloud ${liveNote ? 'has-note' : ''}`}
-          onClick={onNote}
-          aria-label={liveNote ? 'Replace your profile note' : 'Add a profile note'}
-        >
-          <span className="story-note-cloud-shape">
-            <Sparkles size={11} />
-            <strong>{liveNote ? notePreview : 'Add note'}</strong>
-          </span>
-          <span className="story-name">{liveNote ? `Your note · ${noteHoursLeft}h` : '24 hours'}</span>
-        </button>
+        {ownGroup ? yourStoryButton : (
+          <div className="story-self-wrap">
+            {yourStoryButton}
+            {noteButton}
+          </div>
+        )}
         {ordered.map((group) => {
           const viewed = group.owner.id !== user.id && group.items.every((item) => item.viewed);
-          return (
-            <button type="button" key={group.owner.id} className="story-bubble" onClick={() => onOpen(group.items, 0)}>
+          const bubble = (
+            <button type="button" className="story-bubble" onClick={() => onOpen(group.items, 0)}>
               <span className={`story-ring ${viewed ? 'viewed' : ''}`}>
                 <span className="story-avatar"><Avatar user={group.owner} size={44} /></span>
                 {viewed && <span className="story-viewed"><Check size={10} /></span>}
@@ -208,6 +219,15 @@ export function StoriesRail({ stories, user, loading, note, noteExpiresAt, onAdd
               <span className="story-name">{group.owner.id === user.id ? 'You' : group.owner.name?.split(' ')[0]}</span>
             </button>
           );
+          if (group.owner.id === user.id) {
+            return (
+              <div className="story-self-wrap" key={group.owner.id}>
+                {bubble}
+                {noteButton}
+              </div>
+            );
+          }
+          return <Fragment key={group.owner.id}>{bubble}</Fragment>;
         })}
         {loading && <span className="story-loading"><LoaderCircle size={15} className="spin" /></span>}
       </div>
