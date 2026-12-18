@@ -299,13 +299,13 @@ async function callGemini(
   const discovered = body.videoUrl ? [] : await availableModels(apiKey);
   const selectedAvailable = !discovered.length || discovered.includes(selected);
   const discoveredFlash = discovered.filter((name) => /flash/i.test(name)).slice(0, 4);
+  const fastVideoModel = /flash-lite/i.test(selected) ? selected : VIDEO_MODELS[0];
   const candidates = body.videoUrl
     ? [
-        ...new Set([
-          /flash-lite/i.test(selected) ? selected : '',
-          ...VIDEO_MODELS,
-        ].filter(Boolean)),
-      ].slice(0, 4)
+        fastVideoModel,
+        ...VIDEO_MODELS.filter((name) => name !== fastVideoModel),
+        fastVideoModel,
+      ].slice(0, 6)
     : [
         ...new Set([
           selectedAvailable ? selected : '',
@@ -317,7 +317,7 @@ async function callGemini(
   const attempts: string[] = [];
   // Search grounding is slow. Leave room to retry the same model without search before the function deadline.
   const requestBody = body.videoUrl
-    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 90_000, 90_000) }
+    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 45_000, 45_000) }
     : body.webSearch
       ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 165_000, 75_000) }
       : body;
@@ -507,6 +507,6 @@ Deno.serve(async (request) => {
         504
       );
     }
-    return response({ error: message }, 502);
+    return response({ error: message, attempts }, 502);
   }
 });
