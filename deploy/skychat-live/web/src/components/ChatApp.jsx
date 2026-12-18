@@ -296,6 +296,13 @@ export function ChatApp({ token, user, onUserChange }) {
   const [composerPlusOpen, setComposerPlusOpen] = useState(false);
   const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
   const [composerEmojiOpen, setComposerEmojiOpen] = useState(false);
+  const [webcamMode, setWebcamMode] = useState('');
+  const [webcamReady, setWebcamReady] = useState(false);
+  const [webcamBusy, setWebcamBusy] = useState(false);
+  const [webcamRecording, setWebcamRecording] = useState(false);
+  const [webcamSaving, setWebcamSaving] = useState(false);
+  const [webcamSeconds, setWebcamSeconds] = useState(0);
+  const [webcamError, setWebcamError] = useState('');
   const [locked, setLocked] = useState(true);
   const [bgOpen, setBgOpen] = useState(false);
   const [chatBg, setChatBg] = useState(null);
@@ -348,6 +355,12 @@ export function ChatApp({ token, user, onUserChange }) {
   const mediaRef = useRef(null);
   const cameraPhotoRef = useRef(null);
   const cameraVideoRef = useRef(null);
+  const webcamVideoRef = useRef(null);
+  const webcamStreamRef = useRef(null);
+  const webcamRecorderRef = useRef(null);
+  const webcamChunksRef = useRef([]);
+  const webcamTimerRef = useRef(0);
+  const webcamDiscardRef = useRef(false);
   const dragDepthRef = useRef(0);
   const pickerOpenRef = useRef(false);
   const pickerGuardUntilRef = useRef(0);
@@ -1348,6 +1361,170 @@ export function ChatApp({ token, user, onUserChange }) {
     }
     mediaRecorderRef.current = null;
   };
+
+  const webcamHelp = (error) => {
+    const name = String(error?.name || '');
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      return 'Camera permission is blocked. Allow camera access for SkyChat in your browser, then try again.';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'No camera was found on this device.';
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return 'The camera is busy or blocked by another app. Close other camera apps, then try again.';
+    }
+    return 'Could not open the camera. Check your camera permissions and try again.';
+  };
+
+  const closeWebcam = () => {
+    webcamDiscardRef.current = true;
+    const recorder = webcamRecorderRef.current;
+    webcamRecorderRef.current = null;
+    if (recorder && recorder.state !== 'inactive') {
+      try { recorder.stop(); } catch { /* the stream is being closed anyway */ }
+    }
+    window.clearInterval(webcamTimerRef.current);
+    webcamTimerRef.current = 0;
+    webcamStreamRef.current?.getTracks().forEach((track) => track.stop());
+    webcamStreamRef.current = null;
+    if (webcamVideoRef.current) webcamVideoRef.current.srcObject = null;
+    setWebcamMode('');
+    setWebcamReady(false);
+    setWebcamBusy(false);
+    setWebcamRecording(false);
+    setWebcamSaving(false);
+    setWebcamSeconds(0);
+    setWebcamError('');
+  };
+
+  const startWebcam = async (mode) => {
+    setCameraMenuOpen(false);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      beginFilePick(mode === 'photo' ? cameraPhotoRef : cameraVideoRef);
+      return;
+    }
+    closeWebcam();
+    setWebcamMode(mode);
+    setWebcamBusy(true);
+    setWebcamSaving(false);
+    setWebcamError('');
+    try {
+      const video = { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } };
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video, audio: mode === 'video' });
+      } catch (error) {
+        if (mode !== 'video') throw error;
+        stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+        setWebcamError('Microphone unavailable. The video will have no sound.');
+      }
+      webcamStreamRef.current = stream;
+      setWebcamReady(true);
+    } catch (error) {
+      setWebcamError(webcamHelp(error));
+    } finally {
+      setWebcamBusy(false);
+    }
+  };
+
+  const captureWebcamPhoto = () => {
+    const video = webcamVideoRef.current;
+    if (!video || !video.videoWidth) {
+      setWebcamError('The camera is not ready yet.');
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        setWebcamError('Could not capture that photo.');
+        return;
+      }
+      const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      setAttachments((current) => [...current, file]);
+      closeWebcam();
+    }, 'image/jpeg', 0.92);
+  };
+
+  const startWebcamVideo = () => {
+    const stream = webcamStreamRef.current;
+    if (!stream || typeof MediaRecorder === 'undefined') {
+      setWebcamError('Video recording is not supported in this browser.');
+      return;
+    }
+    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+      .find((type) => MediaRecorder.isTypeSupported(type)) || '';
+    let recorder;
+    try {
+      recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    } catch {
+      setWebcamError('The camera could not start recording.');
+      return;
+    }
+    webcamChunksRef.current = [];
+    webcamDiscardRef.current = false;
+    recorder.ondataavailable = (event) => {
+      if (event.data?.size) webcamChunksRef.current.push(event.data);
+    };
+    recorder.onstop = () => {
+      const type = recorder.mimeType || 'video/webm';
+      const blob = new Blob(webcamChunksRef.current, { type });
+      webcamChunksRef.current = [];
+      if (!webcamDiscardRef.current && blob.size > 0) {
+        const extension = type.includes('mp4') ? 'mp4' : 'webm';
+        const file = new File([blob], `camera-${Date.now()}.${extension}`, { type });
+        setAttachments((current) => [...current, file]);
+      }
+      closeWebcam();
+    };
+    webcamRecorderRef.current = recorder;
+    recorder.start(250);
+    setWebcamRecording(true);
+    setWebcamSeconds(0);
+    webcamTimerRef.current = window.setInterval(() => setWebcamSeconds((value) => value + 1), 1000);
+  };
+
+  const stopWebcamVideo = () => {
+    const recorder = webcamRecorderRef.current;
+    if (!recorder || recorder.state === 'inactive') return;
+    webcamDiscardRef.current = false;
+    window.clearInterval(webcamTimerRef.current);
+    webcamTimerRef.current = 0;
+    setWebcamRecording(false);
+    setWebcamSaving(true);
+    recorder.stop();
+  };
+
+  const openCameraAction = (mode) => {
+    setCameraMenuOpen(false);
+    const ua = navigator.userAgent || '';
+    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua)
+      || (navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua));
+    if (mobile && window.matchMedia?.('(pointer: coarse)').matches) {
+      beginFilePick(mode === 'photo' ? cameraPhotoRef : cameraVideoRef);
+    } else {
+      void startWebcam(mode);
+    }
+  };
+
+  useEffect(() => {
+    const video = webcamVideoRef.current;
+    const stream = webcamStreamRef.current;
+    if (!webcamMode || !webcamReady || !video || !stream) return undefined;
+    video.srcObject = stream;
+    const playing = video.play();
+    if (playing?.catch) playing.catch(() => {});
+    return () => {
+      if (video.srcObject === stream) video.srcObject = null;
+    };
+  }, [webcamMode, webcamReady]);
+
+  useEffect(() => () => {
+    window.clearInterval(webcamTimerRef.current);
+    webcamStreamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
 
   const sendVoiceBlob = async (blob, seconds) => {
     if (!active) return;
@@ -3308,10 +3485,10 @@ export function ChatApp({ token, user, onUserChange }) {
                         </button>
                         {cameraMenuOpen && (
                           <div className="composer-menu camera-menu" role="menu">
-                            <button type="button" onClick={() => { setCameraMenuOpen(false); beginFilePick(cameraPhotoRef); }}>
+                            <button type="button" onClick={() => openCameraAction('photo')}>
                               <Camera size={15} /> Take photo
                             </button>
-                            <button type="button" onClick={() => { setCameraMenuOpen(false); beginFilePick(cameraVideoRef); }}>
+                            <button type="button" onClick={() => openCameraAction('video')}>
                               <Video size={15} /> Record video
                             </button>
                           </div>
@@ -3914,6 +4091,65 @@ export function ChatApp({ token, user, onUserChange }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {webcamMode && (
+        <div className="modal-scrim camera-capture-scrim" onMouseDown={closeWebcam}>
+          <div className="modal camera-capture-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">Live camera</span>
+                <h2>{webcamMode === 'photo' ? 'Take a photo' : 'Record a video'}</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={closeWebcam} aria-label="Close camera"><X size={18} /></button>
+            </div>
+            <div className="camera-capture-stage">
+              <video ref={webcamVideoRef} autoPlay playsInline muted onLoadedMetadata={() => setWebcamReady(true)} />
+              {webcamSaving ? (
+                <span className="camera-capture-status"><LoaderCircle size={18} className="spin" /> Saving video…</span>
+              ) : (webcamBusy || (!webcamReady && !webcamError)) ? (
+                <span className="camera-capture-status"><LoaderCircle size={18} className="spin" /> Opening camera…</span>
+              ) : null}
+              {webcamRecording && (
+                <span className="camera-capture-rec"><span /> {formatCallDuration(webcamSeconds)}</span>
+              )}
+            </div>
+            {webcamError && <p className="error-text">{webcamError}</p>}
+            <div className="camera-capture-actions">
+              {webcamMode === 'photo' ? (
+                <button type="button" className="btn btn-primary" onClick={captureWebcamPhoto} disabled={!webcamReady || webcamBusy || webcamSaving}>
+                  <Camera size={16} /> Take photo
+                </button>
+              ) : webcamRecording ? (
+                <button type="button" className="btn btn-primary" onClick={stopWebcamVideo} disabled={webcamSaving}>
+                  <Square size={16} /> Stop & send
+                </button>
+              ) : webcamSaving ? (
+                <button type="button" className="btn btn-primary" disabled>
+                  <LoaderCircle size={16} className="spin" /> Saving…
+                </button>
+              ) : (
+                <button type="button" className="btn btn-primary" onClick={startWebcamVideo} disabled={!webcamReady || webcamBusy}>
+                  <Video size={16} /> Start recording
+                </button>
+              )}
+              <button type="button" className="btn btn-ghost" onClick={closeWebcam}>Cancel</button>
+            </div>
+            {webcamError && !webcamReady && (
+              <button
+                type="button"
+                className="camera-capture-file"
+                onClick={() => {
+                  const mode = webcamMode;
+                  closeWebcam();
+                  beginFilePick(mode === 'photo' ? cameraPhotoRef : cameraVideoRef);
+                }}
+              >
+                Use the file picker instead
+              </button>
+            )}
           </div>
         </div>
       )}
