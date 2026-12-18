@@ -1,0 +1,24 @@
+name: Inspect deployed function
+
+on:
+  push:
+    paths:
+      - .github/workflows/function-inspect.yml
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch function metadata and body
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          REF=hgpvpplcwrpvejkvgbdb
+          for path in "functions/gemini-proxy" "functions/gemini-proxy/body"; do
+            echo "--- $path"
+            curl -sS -w '\nstatus=%{http_code} size=%{size_download}\n' \
+              "https://api.supabase.com/v1/projects/$REF/$path" \
+              -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -o /tmp/out
+            head -c 500 /tmp/out; echo
+            grep -o 'VIDEO_MODELS\|gemini-3.5-flash-lite\|videoLowResolution' /tmp/out | sort -u | head
+          done
