@@ -44,6 +44,7 @@ import {
   PhoneOutgoing,
   Plus,
   QrCode,
+  Radio,
   Reply,
   Save,
   Search,
@@ -83,6 +84,7 @@ import { ProfileNoteComposer } from './ProfileNoteComposer.jsx';
 import { playChatChime, playReactionPop, playTypingTone, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
 import { isActiveNow, presenceLabel, usePresenceClock } from '../presence.js';
 import { APP_THEMES, applyAppTheme, readAppTheme, saveAppTheme } from '../themes.js';
+import { relayUrlFor, trustedRelayUrl } from '../relay.js';
 import {
   BuddyQrPanel,
   ContactCard,
@@ -95,9 +97,12 @@ import {
 } from './MessageExtras.jsx';
 
 const TURN_URL = import.meta.env.VITE_TURN_URL || '';
-const TURN_USER = import.meta.env.VITE_TURN_USER || 'openrelayproject';
-const TURN_PASS = import.meta.env.VITE_TURN_PASS || 'openrelayproject';
+const TURN_USER = import.meta.env.VITE_TURN_USER || '';
+const TURN_PASS = import.meta.env.VITE_TURN_PASS || '';
+const TURN_API = import.meta.env.VITE_TURN_API || '';
 const TURN_FALLBACK = [];
+let dynamicTurnServers = [];
+let dynamicTurnPromise = null;
 const COMPOSER_EMOJIS = ['😊', '❤️', '🙏', '👍', '🎉', '😍', '😂', '🥹', '✨', '💙', '📚', '✅', '🔥', '😭', '🤍', '🌻', '☀️', '🕊️', '💪', '🙌', '😅', '🤗', '🌟', '💐'];
 const STUN_FALLBACK = [
   'stun:stun.l.google.com:19302',
@@ -146,11 +151,31 @@ function turnUrls() {
   return configured.length ? configured : TURN_FALLBACK;
 }
 
+function warmTurnServers() {
+  if (!TURN_API || dynamicTurnPromise) return dynamicTurnPromise || Promise.resolve();
+  dynamicTurnPromise = fetch(TURN_API)
+    .then((response) => (response.ok ? response.json() : []))
+    .then((list) => {
+      dynamicTurnServers = (Array.isArray(list) ? list : [])
+        .map((server) => {
+          const urls = (Array.isArray(server?.urls) ? server.urls : [server?.urls])
+            .filter((url) => /^turns?:/i.test(String(url || '')));
+          return urls.length ? { urls, username: server.username, credential: server.credential } : null;
+        })
+        .filter(Boolean);
+    })
+    .catch(() => {
+      dynamicTurnServers = [];
+    });
+  return dynamicTurnPromise;
+}
+
 function rtcConfiguration() {
   const turnServers = turnUrls();
   const iceServers = [
     { urls: STUN_FALLBACK },
     ...(turnServers.length ? [{ urls: turnServers, username: TURN_USER, credential: TURN_PASS }] : []),
+    ...dynamicTurnServers,
   ];
   return {
     iceServers,
@@ -351,6 +376,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [storyDraft, setStoryDraft] = useState(null);
   const [storyView, setStoryView] = useState(null);
   const [call, setCall] = useState(null);
+  const [backupCall, setBackupCall] = useState('');
   usePresenceClock();
   const [callMinimized, setCallMinimized] = useState(false);
   const [embeddedActive, setEmbeddedActive] = useState(!embedded);
@@ -433,6 +459,10 @@ export function ChatApp({ token, user, onUserChange }) {
   const blockedIdsRef = useRef([]);
 
   blockedIdsRef.current = blockedIds;
+
+  useEffect(() => {
+    void warmTurnServers();
+  }, []);
 
   useEffect(() => {
     let stopped = false;
@@ -1384,6 +1414,15 @@ export function ChatApp({ token, user, onUserChange }) {
       } catch {
         // A stale candidate can arrive after the call ends.
       }
+    });
+    socket.on('call:backup', (payload) => {
+      const current = callRef.current;
+      if (!current || current.group || payload?.conversationId !== current.conversationId) return;
+      const url = trustedRelayUrl(payload.url);
+      if (!url) return;
+      setBackupCall(url);
+      setCallState({ ...current, backupUrl: url });
+      showToast('Your study buddy opened a relay call. Tap Join relay to keep talking.', 7000);
     });
     socket.on('call:end', (payload) => {
       const remoteId = payload?.from?.id || '';
@@ -2455,7 +2494,62 @@ export function ChatApp({ token, user, onUserChange }) {
     setMuted(false);
     setCameraOff(false);
     setCallMinimized(false);
+    setBackupCall('');
     setCallState(null);
+  };
+
+  const shareRelayCall = (current = callRef.current) => {
+    if (!current?.conversationId) return '';
+    const url = trustedRelayUrl(current.backupUrl)
+      || relayUrlFor(current.conversationId, current.callId);
+    if (!url) return '';
+    setBackupCall(url);
+    socketRef.current?.emit('call:backup', {
+      conversationId: current.conversationId,
+      url,
+      video: Boolean(current.video),
+    });
+    return url;
+  };
+
+  const joinRelayCall = () => {
+    const current = callRef.current;
+    const url = trustedRelayUrl(backupCall)
+      || trustedRelayUrl(current?.backupUrl)
+      || relayUrlFor(current?.conversationId, current?.callId);
+    if (!url) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
+    showToast('Relay call opened in a new tab. Join there to keep talking.', 6500);
+  };
+
+  const fallBackToRelay = (message) => {
+    const current = callRef.current;
+    if (!current || current.status === 'active' || current.group) return;
+    if (current.status === 'failed' && current.backupUrl) return;
+    const url = shareRelayCall(current);
+    if (!url) return;
+    stopRingtone();
+    if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+    callTimeoutRef.current = 0;
+    pcRef.current?.close();
+    pcRef.current = null;
+    localStreamRef.current?.getTracks().forEach((track) => track.stop());
+    screenStreamRef.current?.getTracks().forEach((track) => track.stop());
+    localStreamRef.current = null;
+    screenStreamRef.current = null;
+    audioSenderRef.current = null;
+    setMuted(false);
+    setCameraOff(false);
+    remoteStreamRef.current = null;
+    setCallState({
+      ...current,
+      status: 'failed',
+      backupUrl: url,
+      localStream: null,
+      localVideo: false,
+      remoteStream: null,
+    });
+    showToast(message, 7000);
   };
 
   const makePeer = (conversationId) => {
@@ -2492,8 +2586,7 @@ export function ChatApp({ token, user, onUserChange }) {
         setCall((current) => (current ? { ...current, status: 'reconnecting' } : current));
         callRef.current = callRef.current ? { ...callRef.current, status: 'reconnecting' } : callRef.current;
       } else if (pc.connectionState === 'failed') {
-        showToast('The call could not connect. Check both devices are online and try again.', 7000);
-        cleanupCall(true, 'failed');
+        fallBackToRelay('The direct call could not connect. Use the relay call to keep talking.');
       }
     };
     pcRef.current = pc;
@@ -2811,10 +2904,9 @@ export function ChatApp({ token, user, onUserChange }) {
       callTimeoutRef.current = window.setTimeout(() => {
         const current = callRef.current;
         if (current && current.status !== 'active') {
-          showToast('No answer. The call was cancelled.', 7000);
-          cleanupCall(true, 'timeout');
+          fallBackToRelay('No direct connection yet. Use the relay call to keep talking.');
         }
-      }, 45000);
+      }, 20000);
     } catch (err) {
       cleanupCall(false);
       showToast(`Could not start the call: ${err.message}`);
@@ -3308,6 +3400,8 @@ export function ChatApp({ token, user, onUserChange }) {
       onCameraDevice={switchCamera}
       onScreenShare={toggleScreenShare}
       screenSharing={Boolean(call.screenSharing)}
+      backupUrl={call.backupUrl || backupCall}
+      onJoinRelay={joinRelayCall}
       remoteVideoRef={remoteVideoRef}
       localVideoRef={localVideoRef}
     />
@@ -5324,7 +5418,7 @@ function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, r
   );
 }
 
-function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, onScreenShare, screenSharing, remoteVideoRef, localVideoRef }) {
+function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, onScreenShare, screenSharing, backupUrl, onJoinRelay, remoteVideoRef, localVideoRef }) {
   const incoming = call.status === 'incoming';
   const video = call.video;
   const localVideo = call.localVideo ?? video;
@@ -5390,7 +5484,7 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
       : call.status === 'reconnecting'
         ? 'Reconnecting…'
         : call.status === 'failed'
-          ? 'Could not connect'
+          ? (backupUrl ? 'Direct call blocked' : 'Could not connect')
           : `Connected · ${formatCallDuration(elapsed)}`;
 
   return (
@@ -5431,7 +5525,15 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
               <Video size={15} /> Tap to show video
             </button>
           )}
-          {!video && !active && <p className="call-hint">{incoming ? 'Answer to start talking' : 'Keep the app open while we connect'}</p>}
+          {backupUrl && (
+            <button type="button" className="call-relay" onClick={onJoinRelay}>
+              <Radio size={15} /> {active ? 'Switch to relay call' : 'Join relay call'}
+            </button>
+          )}
+          {backupUrl && !active && (
+            <p className="call-hint">The relay opens in a new tab and works when direct WebRTC is blocked.</p>
+          )}
+          {!video && !active && !backupUrl && <p className="call-hint">{incoming ? 'Answer to start talking' : 'Keep the app open while we connect'}</p>}
           {video && active && !localVideo && !screenSharing && (
             <p className="call-hint call-camera-hint">
               {call.videoError || 'Camera is off on this device — the other person can’t see you.'}
@@ -5483,6 +5585,8 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
                 <span>Decline</span>
               </div>
             </>
+          ) : call.status === 'failed' ? (
+            <button type="button" className="call-btn end" onClick={onEnd} aria-label="Close call"><PhoneOff size={22} /></button>
           ) : (
             <>
               <button type="button" className={`call-btn ${muted ? 'off' : ''}`} onClick={onMute} aria-label="Mute">{muted ? <MicOff size={21} /> : <Mic size={21} />}</button>
