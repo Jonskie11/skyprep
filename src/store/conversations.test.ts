@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AiConversation, AiDevotion, AppState } from '../types';
+import { SUPABASE_READY } from '../lib/supabase';
 import { createSeedState } from './seed';
 import { migrateState, reducer } from './store';
 
@@ -100,7 +101,7 @@ describe('AI conversation history', () => {
       settings: { ...seed.settings, aiProvider: 'gemini', aiApiKey: '', aiConnected: false },
     });
     expect(migrated.settings.aiProvider).toBe('skyprep');
-    expect(migrated.settings.aiConnected).toBe(true);
+    expect(migrated.settings.aiConnected).toBe(SUPABASE_READY);
   });
 
   it('migrates older settings without a background theme', () => {
