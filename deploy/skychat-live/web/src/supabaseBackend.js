@@ -424,12 +424,12 @@ async function conversationSummaries(client, onlyId = '') {
         alias: nicknameMaps.aliases.get(`${row.id}:${peerMember?.user_id}`) || '',
       } : null,
       members: members.map((member) => {
-        const base = profile(profiles.get(member.user_id), me);
+        const base = profile(profiles.get(member.user_id), me) || {};
         const nickname = String(member.nickname || '').trim();
         const alias = nicknameMaps.aliases.get(`${row.id}:${member.user_id}`) || '';
         return {
           ...base,
-          name: alias || nickname || base.name,
+          name: alias || nickname || base.name || 'Study buddy',
           nickname,
           alias,
           lastReadAt: member.last_read_at || null,
