@@ -362,12 +362,9 @@ async function callGemini(
     }
     if (upstream.status === 400 && body.videoUrl) {
       // Older models reject videoMetadata or mediaResolution; retry without both hints.
-      upstream = await generate(
-        model,
-        apiKey,
-        { ...requestForModel, videoFps: undefined, videoLowResolution: false },
-        true
-      );
+      requestForModel.videoFps = undefined;
+      requestForModel.videoLowResolution = false;
+      upstream = await generate(model, apiKey, requestForModel, false);
     }
     if (upstream.status === 400 && body.webSearch) {
       // Some models reject Google Search tools; still return a useful answer without them.
