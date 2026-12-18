@@ -49,9 +49,9 @@ const AUTH_CALLBACK = AUTH_PARAMS.has('code')
   || (typeof window !== 'undefined' && window.location.hash.includes('access_token='));
 const SKYPREP_SESSION = typeof window !== 'undefined' ? readSkyPrepSession() : null;
 
-function applyTheme(theme, accent, background) {
+function applyTheme(theme, accent, background, embedded = false) {
   const saved = readAppTheme();
-  if (saved !== 'system') {
+  if (!embedded && saved !== 'system') {
     applyAppTheme(saved);
   } else {
     const next = theme === 'dark' ? 'dark' : 'light';
@@ -104,7 +104,7 @@ export function App() {
     const embedded = params.get('embed') === 'skyprep' || EMBEDDED;
     document.documentElement.dataset.embed = embedded ? '1' : '0';
     const initialTheme = params.get('theme') || (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    applyTheme(initialTheme, params.get('accent'), params.get('background'));
+    applyTheme(initialTheme, params.get('accent'), params.get('background'), embedded);
     let parentOrigin = params.get('parent') || '';
     if (!parentOrigin) {
       try {
@@ -160,7 +160,7 @@ export function App() {
       if (!fromParent && !fromChat) return;
       const data = event.data;
       if (data?.type === 'skychat:theme') {
-        applyTheme(data.theme, data.accent, data.background);
+        applyTheme(data.theme, data.accent, data.background, embedded);
         return;
       }
       if (data?.type === 'skychat:auth' && data.token && data.user) {

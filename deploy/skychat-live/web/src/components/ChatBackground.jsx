@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { ImagePlus, LoaderCircle, Palette, RotateCcw, X } from 'lucide-react';
 
+const LOVE_HEARTS = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cpath d='M60 84S34 68 34 50c0-10 8-18 18-18 5 0 9 2 12 6 3-4 7-6 12-6 10 0 18 8 18 18 0 18-26 34-26 34z' fill='%23fb7185' fill-opacity='.14'/%3E%3C/svg%3E")`;
+
 export const BACKGROUND_PRESETS = [
   { id: 'sky', label: 'Sky blue', group: 'Light', tone: 'light', css: 'linear-gradient(160deg, #eefaff 0%, #dff4ff 55%, #f7fdff 100%)' },
   { id: 'clouds', label: 'Soft clouds', group: 'Light', tone: 'light', css: 'radial-gradient(circle at 18% 12%, #ffffff 0 18%, transparent 19%), radial-gradient(circle at 72% 28%, #f4fcff 0 22%, transparent 23%), linear-gradient(160deg, #e7f8ff, #d5f0ff)' },
@@ -8,7 +10,7 @@ export const BACKGROUND_PRESETS = [
   { id: 'rose', label: 'Rose paper', group: 'Light', tone: 'light', css: 'linear-gradient(160deg, #fff7fb, #ffe9f3 55%, #fffafc)' },
   { id: 'lavender', label: 'Lavender', group: 'Light', tone: 'light', css: 'linear-gradient(160deg, #f7f4ff, #eae2ff 55%, #fbfaff)' },
   { id: 'sand', label: 'Warm sand', group: 'Light', tone: 'light', css: 'linear-gradient(160deg, #fffaf0, #f8edd8 55%, #fffdf8)' },
-  { id: 'love', label: 'Love letters', group: 'Love', tone: 'light', animated: true, interactive: true, css: 'radial-gradient(circle at var(--bg-x, 22%) var(--bg-y, 22%), rgba(251,113,133,.45), transparent 34%), radial-gradient(circle at 82% 78%, rgba(244,114,182,.34), transparent 38%), linear-gradient(145deg, #fff7fa, #ffe4ef 52%, #fff0f6)' },
+  { id: 'love', label: 'Love letters', group: 'Love', tone: 'light', interactive: true, css: `${LOVE_HEARTS} 0 0 / 104px 104px repeat, radial-gradient(circle at var(--bg-x, 22%) var(--bg-y, 22%), rgba(251,113,133,.45), transparent 34%), radial-gradient(circle at 82% 78%, rgba(244,114,182,.34), transparent 38%), linear-gradient(145deg, #fff7fa, #ffe4ef 52%, #fff0f6)` },
   { id: 'gray', label: 'Soft graphite', group: 'Black & gray', tone: 'light', animated: true, interactive: true, css: 'radial-gradient(circle at var(--bg-x, 26%) var(--bg-y, 18%), rgba(148,163,184,.32), transparent 34%), radial-gradient(circle at 78% 82%, rgba(203,213,225,.38), transparent 40%), linear-gradient(150deg, #f7f8fa, #e7eaee 55%, #fbfcfd)' },
   { id: 'black', label: 'Black velvet', group: 'Black & gray', tone: 'dark', animated: true, interactive: true, css: 'radial-gradient(circle at var(--bg-x, 24%) var(--bg-y, 20%), rgba(148,163,184,.24), transparent 34%), radial-gradient(circle at 78% 80%, rgba(71,85,105,.3), transparent 42%), linear-gradient(150deg, #050506, #121317 55%, #020203)' },
   { id: 'night', label: 'Night sky', group: 'Dark', tone: 'dark', css: 'linear-gradient(160deg, #0b2e44, #123f5c 55%, #082239)' },

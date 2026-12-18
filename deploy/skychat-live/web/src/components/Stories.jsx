@@ -28,6 +28,23 @@ function backgroundCss(id) {
   return BACKGROUNDS.find((item) => item.id === id)?.css || BACKGROUNDS[0].css;
 }
 
+function StoryRichText({ value }) {
+  const text = String(value || '');
+  return text.split(/(https?:\/\/[^\s]+|@[\w.-]+)/g).map((part, index) => {
+    if (/^https?:\/\//i.test(part)) {
+      return (
+        <a key={`${part}-${index}`} href={part} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>
+          {part}
+        </a>
+      );
+    }
+    if (/^@[\w.-]+/.test(part)) {
+      return <span key={`${part}-${index}`} className="story-mention">{part}</span>;
+    }
+    return part;
+  });
+}
+
 export function StoriesRail({ stories, user, loading, onAdd, onOpen }) {
   const groups = new Map();
   for (const story of stories) {
@@ -108,10 +125,13 @@ export function StoryViewer({ stories, user, startIndex = 0, onClose, onDelete }
         {(story.kind === 'text' || story.kind === 'emoji') && (
           <div className="story-text">
             <Sparkles size={22} />
-            <p>{story.text}</p>
+            <p><StoryRichText value={story.text} /></p>
           </div>
         )}
-        {story.caption && <div className="story-caption">{story.caption}</div>}
+        {(isPhoto || isGif) && story.text && (
+          <div className="story-text-overlay"><StoryRichText value={story.text} /></div>
+        )}
+        {story.caption && <div className="story-caption"><StoryRichText value={story.caption} /></div>}
       </div>
 
       <button type="button" className="story-nav prev" onClick={previous} disabled={index === 0} aria-label="Previous story"><ChevronLeft size={24} /></button>
@@ -124,12 +144,13 @@ export function StoryViewer({ stories, user, startIndex = 0, onClose, onDelete }
   );
 }
 
-export function StoryComposer({ user, onClose, onCreated }) {
+export function StoryComposer({ user, buddies = [], onClose, onCreated }) {
   const [kind, setKind] = useState('text');
   const [text, setText] = useState('');
   const [caption, setCaption] = useState('');
   const [background, setBackground] = useState('sky');
   const [gifUrl, setGifUrl] = useState('');
+  const [link, setLink] = useState('');
   const [musicUrl, setMusicUrl] = useState('');
   const [musicTitle, setMusicTitle] = useState('');
   const [file, setFile] = useState(null);
@@ -148,13 +169,15 @@ export function StoryComposer({ user, onClose, onCreated }) {
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
+  const storyText = [text.trim(), link.trim()].filter(Boolean).join('\n');
+
   const send = async () => {
     setBusy(true);
     setError('');
     try {
       const form = new FormData();
       form.append('kind', kind);
-      form.append('text', text);
+      form.append('text', storyText);
       form.append('caption', caption);
       form.append('background', background);
       form.append('gifUrl', gifUrl);
@@ -172,7 +195,7 @@ export function StoryComposer({ user, onClose, onCreated }) {
   };
 
   const canSend = kind === 'text' || kind === 'emoji'
-    ? Boolean(text.trim())
+    ? Boolean(storyText)
     : kind === 'photo'
       ? Boolean(file)
       : kind === 'gif'
@@ -198,11 +221,12 @@ export function StoryComposer({ user, onClose, onCreated }) {
         <div className="story-preview-box" style={{ background: kind === 'text' || kind === 'emoji' ? backgroundCss(background) : '#e9f7fd' }}>
           {preview && kind !== 'music' && <img src={preview} alt="Story preview" />}
           {kind === 'gif' && gifUrl && <img src={gifUrl} alt="GIF preview" />}
-          {(kind === 'text' || kind === 'emoji') && <div className="story-text"><p>{text || (kind === 'emoji' ? '✨' : 'What is on your heart today?')}</p></div>}
+          {(kind === 'text' || kind === 'emoji') && <div className="story-text"><p>{storyText || (kind === 'emoji' ? '✨' : 'What is on your heart today?')}</p></div>}
+          {(kind === 'photo' || kind === 'gif') && storyText && <span className="story-text-overlay"><StoryRichText value={storyText} /></span>}
           {kind === 'photo' && !preview && <span className="story-preview-empty"><Image size={28} /> Choose a photo</span>}
           {kind === 'gif' && !gifUrl && !preview && <span className="story-preview-empty"><span className="gif-label">GIF</span> Paste a GIF link</span>}
           {kind === 'music' && <span className="story-preview-empty"><Music2 size={30} /> {musicTitle || 'Add a song'}</span>}
-          {caption && <span className="story-caption">{caption}</span>}
+          {caption && <span className="story-caption"><StoryRichText value={caption} /></span>}
         </div>
 
         {(kind === 'text' || kind === 'emoji') && (
@@ -219,6 +243,48 @@ export function StoryComposer({ user, onClose, onCreated }) {
           </label>
         )}
         {kind === 'gif' && <label className="field"><span className="label">GIF link · Tenor or Giphy</span><input className="input" value={gifUrl} onChange={(event) => setGifUrl(event.target.value)} placeholder="https://media.tenor.com/…gif" /></label>}
+        {(kind === 'photo' || kind === 'gif') && (
+          <div className="stack-3">
+            <label className="field">
+              <span className="label">Text on {kind === 'photo' ? 'photo' : 'GIF'} · optional</span>
+              <textarea
+                className="input story-text-input"
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                placeholder="Add a thought, a verse, or a little note…"
+                maxLength={300}
+              />
+            </label>
+            <div className="emoji-row">
+              {EMOJIS.map((emoji) => (
+                <button type="button" key={emoji} onClick={() => setText((value) => `${value}${emoji}`)}>{emoji}</button>
+              ))}
+            </div>
+            <label className="field">
+              <span className="label">Link · optional</span>
+              <input className="input story-link-input" value={link} onChange={(event) => setLink(event.target.value)} placeholder="https://…" />
+            </label>
+            <label className="field">
+              <span className="label">Mention a study buddy</span>
+              <select
+                className="input story-mention-select"
+                value=""
+                onChange={(event) => {
+                  const buddy = buddies.find((item) => item.id === event.target.value);
+                  if (!buddy) return;
+                  const handle = String(buddy.name || '').trim().split(/\s+/)[0];
+                  if (!handle) return;
+                  setText((value) => `${value}${value && !/\s$/.test(value) ? ' ' : ''}@${handle} `);
+                }}
+              >
+                <option value="">{buddies.length ? 'Choose a buddy…' : 'No study buddies yet'}</option>
+                {buddies.map((buddy) => (
+                  <option key={buddy.id} value={buddy.id}>{buddy.name || buddy.email || 'Study buddy'}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
         {kind === 'music' && (
           <div className="stack-3">
             <label className="field"><span className="label">Song title</span><input className="input" value={musicTitle} onChange={(event) => setMusicTitle(event.target.value)} placeholder="A song that feels like today" /></label>

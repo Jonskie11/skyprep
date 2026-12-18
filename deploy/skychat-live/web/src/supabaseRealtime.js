@@ -138,6 +138,9 @@ export function connectRealtime({ token = '', user = null } = {}) {
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'conversations' }, (payload) => {
         emit('conversation:deleted', { conversationId: payload.old.id });
       })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload) => {
+        emit('user:updated', { userId: payload.new.id, profile: payload.new });
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'conversation_members' }, (payload) => {
         if (payload.new?.user_id === me && payload.new?.conversation_id) {
           subscribeTopic(payload.new.conversation_id);

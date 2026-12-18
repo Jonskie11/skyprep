@@ -101,6 +101,9 @@ export function Settings() {
   const [examName, setExamName] = useState(state.profile.examName);
   const [examDate, setExamDate] = useState(state.profile.examDate ?? '');
   const [dailyGoal, setDailyGoal] = useState(state.profile.dailyGoal);
+  const [goalDraft, setGoalDraft] = useState(() => (
+    [10, 20, 30, 50].includes(state.profile.dailyGoal) ? '' : String(state.profile.dailyGoal ?? '')
+  ));
   const [passingScore, setPassingScore] = useState(state.profile.passingScore);
   const [confirm, setConfirm] = useState<'progress' | 'all' | null>(null);
   const [importError, setImportError] = useState('');
@@ -272,7 +275,7 @@ export function Settings() {
         name: name.trim() || 'Friend',
         examName: examName.trim() || 'My board exam',
         examDate: examDate || null,
-        dailyGoal: Math.max(1, Math.round(dailyGoal)),
+        dailyGoal: Math.min(300, Math.max(1, Math.round(dailyGoal))),
         passingScore: Math.min(100, Math.max(1, Math.round(passingScore))),
       },
     });
@@ -401,7 +404,10 @@ export function Settings() {
                   type="button"
                   key={g}
                   className={`chip ${dailyGoal === g ? 'active' : ''}`}
-                  onClick={() => setDailyGoal(g)}
+                  onClick={() => {
+                    setDailyGoal(g);
+                    setGoalDraft('');
+                  }}
                 >
                   {g}
                 </button>
@@ -414,8 +420,18 @@ export function Settings() {
                 className="input input-sm"
                 style={{ width: 96 }}
                 placeholder="Custom"
-                value={[10, 20, 30, 50].includes(dailyGoal) ? '' : dailyGoal}
-                onChange={(e) => setDailyGoal(Number(e.target.value))}
+                value={goalDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setGoalDraft(raw);
+                  const next = Number(raw);
+                  setDailyGoal(raw === '' || !Number.isFinite(next) ? 0 : next);
+                }}
+                onBlur={() => {
+                  const next = Math.min(300, Math.max(1, Math.round(Number(goalDraft) || dailyGoal || 1)));
+                  setDailyGoal(next);
+                  setGoalDraft([10, 20, 30, 50].includes(next) ? '' : String(next));
+                }}
               />
             </div>
           </div>

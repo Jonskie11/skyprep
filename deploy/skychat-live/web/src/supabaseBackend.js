@@ -562,7 +562,7 @@ async function apiMessages(method, conversationId, form) {
   }
   await assertCanMessage(client, conversationId, me);
   const body = String(form.get('body') || '').slice(0, 20000);
-  const kind = ['text', 'devotion', 'contact', 'encrypted', 'call', 'voice'].includes(String(form.get('kind') || ''))
+  const kind = ['text', 'devotion', 'contact', 'encrypted', 'call', 'voice', 'system'].includes(String(form.get('kind') || ''))
     ? String(form.get('kind'))
     : 'text';
   const replyToId = String(form.get('replyToId') || '') || null;

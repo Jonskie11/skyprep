@@ -262,6 +262,9 @@ export function ChatApp({ token, user, onUserChange }) {
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [playingVoiceId, setPlayingVoiceId] = useState('');
+  const [voiceProgress, setVoiceProgress] = useState(0);
+  const [voiceDuration, setVoiceDuration] = useState(0);
+  const [voiceMessageId, setVoiceMessageId] = useState('');
   const [search, setSearch] = useState('');
   const [people, setPeople] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -468,13 +471,14 @@ export function ChatApp({ token, user, onUserChange }) {
     : activePeerDisplay;
 
   useEffect(() => {
+    if (embedded) return undefined;
     applyAppTheme(appTheme);
     if (appTheme !== 'system' || !window.matchMedia) return undefined;
     const query = window.matchMedia('(prefers-color-scheme: dark)');
     const sync = () => applyAppTheme('system');
     query.addEventListener?.('change', sync);
     return () => query.removeEventListener?.('change', sync);
-  }, [appTheme]);
+  }, [appTheme, embedded]);
 
   useEffect(() => {
     let live = true;
@@ -526,6 +530,7 @@ export function ChatApp({ token, user, onUserChange }) {
       onUserChange?.(result.user);
       setNickname(result.user?.name || next);
       setProfileOpen(false);
+      void sendSystemNotice(`${user.name || 'Your study buddy'} changed their nickname to ${result.user?.name || next}.`);
       showToast('Nickname saved.');
     } catch (error) {
       setNicknameError(error instanceof Error ? error.message : 'Could not save the nickname.');
@@ -774,7 +779,7 @@ export function ChatApp({ token, user, onUserChange }) {
     socketRef.current = socket;
 
     socket.on('message:new', async (message) => {
-      if (message.senderId !== user.id && soundOn
+      if (message.senderId !== user.id && message.kind !== 'system' && soundOn
         && !mutedChatsRef.current.includes(message.conversationId)) {
         playChatChime();
       }
@@ -843,6 +848,21 @@ export function ChatApp({ token, user, onUserChange }) {
       }
     });
     socket.on('conversation:changed', () => loadConversations());
+    socket.on('user:updated', ({ userId, profile }) => {
+      loadConversations();
+      if (profile?.name) {
+        setMessages((current) => current.map((message) => (
+          message.senderId === userId && message.sender
+            ? { ...message, sender: { ...message.sender, name: profile.name } }
+            : message
+        )));
+      }
+      if (userId === user.id) {
+        api('/api/me')
+          .then((result) => onUserChange?.(result.user))
+          .catch(() => {});
+      }
+    });
     socket.on('conversation:theme', ({ conversationId, theme }) => {
       setConversations((current) => current.map((item) => (item.id === conversationId ? { ...item, theme } : item)));
       if (conversationId !== activeIdRef.current) return;
@@ -1107,6 +1127,24 @@ export function ChatApp({ token, user, onUserChange }) {
     }
   };
 
+  const sendSystemNotice = async (body) => {
+    if (!active || !body) return;
+    try {
+      const form = new FormData();
+      form.append('body', body);
+      form.append('kind', 'system');
+      const result = await api(`/api/conversations/${active.id}/messages`, { form });
+      cacheMessage(active.id, result.message);
+      const incoming = result.message.encrypted
+        ? await decryptMessage(active, result.message, user.id)
+        : result.message;
+      setMessages((current) => mergeMessage(current, incoming));
+      void loadConversations();
+    } catch {
+      // A small activity notice should never block the actual change.
+    }
+  };
+
   const sendMessage = async (override = null) => {
     if (!active || sending) return false;
     const payload = override || { body: draft.trim(), kind: 'text', meta: null };
@@ -1270,6 +1308,30 @@ export function ChatApp({ token, user, onUserChange }) {
     }
   };
 
+  const startVoicePlayback = (message, position = 0) => {
+    const audio = voiceAudioRef.current;
+    if (!audio) return;
+    const expected = Number(message.meta?.voice?.duration) || 0;
+    if (voiceMessageId !== message.id) {
+      audio.src = message.file?.url || '';
+      setVoiceDuration(expected);
+      setVoiceProgress(0);
+    }
+    setVoiceMessageId(message.id);
+    const target = Math.max(0, Math.min(Number(position) || 0, audio.duration || expected || 0));
+    try {
+      audio.currentTime = target;
+    } catch {
+      // Metadata may still be loading; playback starts from the beginning.
+    }
+    audio.play()
+      .then(() => {
+        setPlayingVoiceId(message.id);
+        setVoiceProgress(target);
+      })
+      .catch(() => showToast('The voice message could not play.'));
+  };
+
   const toggleVoicePlayback = (message) => {
     const audio = voiceAudioRef.current;
     if (!audio) return;
@@ -1278,8 +1340,22 @@ export function ChatApp({ token, user, onUserChange }) {
       setPlayingVoiceId('');
       return;
     }
-    audio.src = message.file?.url || '';
-    audio.play().then(() => setPlayingVoiceId(message.id)).catch(() => showToast('The voice message could not play.'));
+    startVoicePlayback(message, voiceMessageId === message.id ? voiceProgress : 0);
+  };
+
+  const seekVoicePlayback = (message, value) => {
+    const audio = voiceAudioRef.current;
+    if (!audio) return;
+    if (playingVoiceId !== message.id) {
+      startVoicePlayback(message, value);
+      return;
+    }
+    try {
+      audio.currentTime = Number(value) || 0;
+      setVoiceProgress(Number(value) || 0);
+    } catch {
+      // Ignore a seek before the audio metadata is ready.
+    }
   };
 
   const reactToMessage = async (message, value) => {
@@ -1564,6 +1640,7 @@ export function ChatApp({ token, user, onUserChange }) {
       setConversations((current) => current.map((item) => item.id === active.id ? { ...item, ...result.conversation } : item));
       setQuickEmojiOpen(false);
       setQuickEmojiDraft('');
+      void sendSystemNotice(`${user.name || 'Your study buddy'} changed the quick emoji to ${emoji}.`);
       showToast('Quick emoji updated for both of you.');
     } catch (err) {
       showToast(err.message);
@@ -2337,7 +2414,13 @@ export function ChatApp({ token, user, onUserChange }) {
       storage.setItem(key, raw);
       if (embedded) await parentStorage.setItem(key, raw);
       setChatBg(value);
-      if (shared) showToast('Chat theme shared with both of you.');
+      if (shared) {
+        const label = value?.photo
+          ? 'a custom photo'
+          : BACKGROUND_PRESETS.find((preset) => preset.id === value?.preset)?.label || 'a new theme';
+        void sendSystemNotice(`${user.name || 'Your study buddy'} changed the chat theme to ${label}.`);
+        showToast('Chat theme shared with both of you.');
+      }
       return true;
     } catch {
       showToast('That photo is too large for this device. Try a smaller image.');
@@ -2418,6 +2501,16 @@ export function ChatApp({ token, user, onUserChange }) {
   };
 
   const list = useMemo(() => conversations, [conversations]);
+  const storyBuddies = useMemo(() => {
+    const people = new Map();
+    for (const conversation of conversations) {
+      if (conversation.peer) people.set(conversation.peer.id, conversation.peer);
+      for (const member of conversation.members || []) {
+        if (member.id && member.id !== user.id) people.set(member.id, member);
+      }
+    }
+    return [...people.values()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  }, [conversations, user.id]);
   const searchQuery = messageSearch.trim().toLowerCase();
   const shownMessages = messages.filter((message) => !hiddenIds.includes(message.id));
   const visibleMessages = searchQuery
@@ -2542,26 +2635,28 @@ export function ChatApp({ token, user, onUserChange }) {
               {soundOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
               Message sound: {soundOn ? 'on' : 'off'}
             </button>
-            <div className="profile-themes">
-              <span className="label"><Palette size={13} /> App theme</span>
-              <div className="profile-theme-grid">
-                {APP_THEMES.map((theme) => (
-                  <button
-                    type="button"
-                    key={theme.id}
-                    className={`profile-theme ${appTheme === theme.id ? 'active' : ''}`}
-                    onClick={() => {
-                      setAppTheme(theme.id);
-                      saveAppTheme(theme.id);
-                    }}
-                    title={theme.note}
-                  >
-                    <span className={`theme-dot theme-dot-${theme.skin}`} />
-                    {theme.label}
-                  </button>
-                ))}
+            {!embedded && (
+              <div className="profile-themes">
+                <span className="label"><Palette size={13} /> App theme</span>
+                <div className="profile-theme-grid">
+                  {APP_THEMES.map((theme) => (
+                    <button
+                      type="button"
+                      key={theme.id}
+                      className={`profile-theme ${appTheme === theme.id ? 'active' : ''}`}
+                      onClick={() => {
+                        setAppTheme(theme.id);
+                        saveAppTheme(theme.id);
+                      }}
+                      title={theme.note}
+                    >
+                      <span className={`theme-dot theme-dot-${theme.skin}`} />
+                      {theme.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
             <button
               type="button"
               className="profile-action"
@@ -2580,15 +2675,17 @@ export function ChatApp({ token, user, onUserChange }) {
             >
               <LockKeyhole size={15} /> Lock chat now
             </button>
-            <button
-              type="button"
-              className="profile-action profile-signout"
-              onClick={() => void signOut()}
-              disabled={signingOut}
-            >
-              {signingOut ? <LoaderCircle size={15} className="spin" /> : <LogOut size={15} />}
-              {signingOut ? 'Signing out…' : 'Sign out / switch Google account'}
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                className="profile-action profile-signout"
+                onClick={() => void signOut()}
+                disabled={signingOut}
+              >
+                {signingOut ? <LoaderCircle size={15} className="spin" /> : <LogOut size={15} />}
+                {signingOut ? 'Signing out…' : 'Sign out / switch Google account'}
+              </button>
+            )}
           </div>
         )}
 
@@ -2842,11 +2939,21 @@ export function ChatApp({ token, user, onUserChange }) {
                 </div>
               ) : (
                 visibleMessages.map((message) => {
+                  if (message.kind === 'system') {
+                    return <div key={message.id} className="system-notice">{message.body}</div>;
+                  }
                   const mine = message.senderId === user.id;
                   const delivery = message.readAt ? 'Seen' : message.deliveredAt ? 'Delivered' : 'Sent';
                   const devotion = message.kind === 'devotion' ? message.meta?.devotion : null;
                   const contact = message.kind === 'contact' ? message.meta?.contact : null;
                   const callLog = message.kind === 'call' ? message.meta?.call : null;
+                  const voiceLoaded = voiceMessageId === message.id;
+                  const voiceTotal = Number(message.meta?.voice?.duration)
+                    || (voiceLoaded ? voiceDuration : 0);
+                  const voiceCurrent = voiceLoaded
+                    ? Math.min(voiceProgress, voiceTotal || voiceProgress)
+                    : 0;
+                  const voicePercent = voiceTotal ? Math.min(100, (voiceCurrent / voiceTotal) * 100) : 0;
                   return (
                     <div key={message.id} id={`message-${message.id}`} className={`bubble-row ${mine ? 'mine' : ''}`}>
                       {!mine && <Avatar user={activeIsGroup ? (message.sender || activePeerDisplay) : activePeerDisplay} size={28} />}
@@ -2882,11 +2989,41 @@ export function ChatApp({ token, user, onUserChange }) {
                           {contact && <ContactCard contact={contact} mine={contact.id === user.id} />}
                           {callLog && <CallLog call={callLog} mine={mine} onCall={() => startCall(callLog.type === 'video')} />}
                           {message.kind === 'voice' && message.file && (
-                            <button type="button" className="voice-message" onClick={() => toggleVoicePlayback(message)}>
-                              {playingVoiceId === message.id ? <Pause size={16} /> : <Play size={16} />}
-                              <span className="voice-bars" aria-hidden="true"><i /><i /><i /><i /></span>
-                              <small>{formatCallDuration(message.meta?.voice?.duration || 0)}</small>
-                            </button>
+                            <div
+                              className={`voice-message ${playingVoiceId === message.id ? 'playing' : ''}`}
+                              onPointerDown={(event) => event.stopPropagation()}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                className="voice-play"
+                                onClick={() => toggleVoicePlayback(message)}
+                                aria-label={playingVoiceId === message.id ? 'Pause voice message' : 'Play voice message'}
+                              >
+                                {playingVoiceId === message.id ? <Pause size={15} /> : <Play size={15} />}
+                              </button>
+                              <div className="voice-body">
+                                <div className="voice-track">
+                                  <span className="voice-track-fill" style={{ width: `${voicePercent}%` }} />
+                                  <input
+                                    type="range"
+                                    min="0"
+                                    max={Math.max(1, voiceTotal)}
+                                    step="0.1"
+                                    value={Math.min(voiceCurrent, Math.max(1, voiceTotal))}
+                                    onChange={(event) => seekVoicePlayback(message, event.target.value)}
+                                    aria-label="Voice message position"
+                                  />
+                                </div>
+                                <div className="voice-foot">
+                                  <span className="voice-bars" aria-hidden="true"><i /><i /><i /><i /></span>
+                                  <small>
+                                    {playingVoiceId === message.id && `${formatCallDuration(voiceCurrent)} / `}
+                                    {formatCallDuration(voiceTotal)}
+                                  </small>
+                                </div>
+                              </div>
+                            </div>
                           )}
                           {message.file && message.kind !== 'voice' && <Attachment message={message} conversation={active} userId={user.id} onOpenMedia={setMediaViewer} />}
                           {message.kind === 'text' && message.body && <p className="bubble-text">{message.body}</p>}
@@ -3056,7 +3193,19 @@ export function ChatApp({ token, user, onUserChange }) {
                 </>
               )}
             </footer>
-            <audio ref={voiceAudioRef} hidden onEnded={() => setPlayingVoiceId('')} />
+            <audio
+              ref={voiceAudioRef}
+              hidden
+              onEnded={() => { setPlayingVoiceId(''); setVoiceMessageId(''); setVoiceProgress(0); }}
+              onTimeUpdate={() => {
+                const audio = voiceAudioRef.current;
+                if (audio) setVoiceProgress(audio.currentTime || 0);
+              }}
+              onLoadedMetadata={() => {
+                const audio = voiceAudioRef.current;
+                if (audio && Number.isFinite(audio.duration) && audio.duration > 0) setVoiceDuration(audio.duration);
+              }}
+            />
           </>
         )}
       </section>
@@ -3574,6 +3723,7 @@ export function ChatApp({ token, user, onUserChange }) {
       {storyComposer && (
         <StoryComposer
           user={user}
+          buddies={storyBuddies}
           onClose={() => setStoryComposer(false)}
           onCreated={(story) => setStories((current) => [story, ...current])}
         />
