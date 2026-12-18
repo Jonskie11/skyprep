@@ -560,8 +560,7 @@ h1, h2, h3, p { margin-top: 0; }
   font-size: 9.5px;
   font-weight: 800;
   line-height: 1.3;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   text-align: left;
   transition: transform .16s ease;
 }
@@ -577,7 +576,7 @@ h1, h2, h3, p { margin-top: 0; }
 .story-self-note-cloud::before { width: 13px; height: 13px; left: -4px; bottom: -3px; }
 .story-self-note-cloud::after { width: 8px; height: 8px; left: 8px; bottom: -7px; }
 .story-self-note-cloud > svg { position: relative; z-index: 1; flex: none; }
-.story-self-note-cloud > strong { position: relative; z-index: 1; flex: 1 1 auto; min-width: 0; max-width: none; overflow: visible; text-overflow: clip; color: var(--sky-700); }
+.story-self-note-cloud > strong { position: relative; z-index: 1; flex: 0 1 auto; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sky-700); }
 .story-self-note:hover .story-self-note-cloud { transform: translateY(-1px); }
 .story-loading { display: grid; place-items: center; min-width: 30px; color: var(--muted); }
 .story-composer { max-height: min(88vh, 780px); overflow-y: auto; }
@@ -2221,23 +2220,21 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
   top: -7px;
   right: -13px;
   z-index: 4;
-  max-width: min(58vw, 220px);
+  max-width: 128px;
   display: inline-flex;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 5px 8px;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
   border: 1px solid color-mix(in srgb, var(--accent) 22%, #fff);
   border-radius: 999px;
   background: #fff;
   color: var(--sky-700);
   box-shadow: 0 5px 12px -7px rgba(2, 89, 133, .55);
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 750;
-  line-height: 1.3;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  line-height: 1.25;
+  white-space: nowrap;
   overflow: visible;
-  text-overflow: clip;
   pointer-events: none;
 }
 .profile-note-cloud::after {
@@ -2253,10 +2250,32 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
   transform: rotate(45deg);
   border-radius: 0 0 2px 0;
 }
-.thread-avatar-wrap .profile-note-cloud { max-width: min(62vw, 230px); }
-.profile-avatar-wrap .profile-note-cloud { top: -10px; right: -22px; max-width: min(72vw, 300px); font-size: 10px; padding: 4px 8px; }
+.thread-avatar-wrap .profile-note-cloud { max-width: 155px; }
+.profile-avatar-wrap .profile-note-cloud { top: -10px; right: -22px; max-width: 200px; font-size: 10px; padding: 3px 8px; }
 button.profile-note-cloud { pointer-events: auto; cursor: pointer; }
-.profile-note-cloud > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.conversation-note-cloud {
+  align-self: flex-start;
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, #fff);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 7%, #fff);
+  color: var(--sky-700);
+  font-size: 9px;
+  font-weight: 750;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.conversation-note-cloud > svg { flex: none; }
+.conversation-note-cloud > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.conversation-note-cloud { cursor: pointer; }
+:root[data-theme="dark"] .conversation-note-cloud { background: #0b3048; border-color: rgba(125, 211, 252, .24); color: #dcefff; }
+.profile-note-cloud > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .profile-scrim { align-items: center; }
 .profile-panel {

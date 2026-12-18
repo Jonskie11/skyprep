@@ -193,33 +193,21 @@ async function storyViewsByStoryIds(client, ids, userId) {
 }
 
 
-async function conversationNicknameMaps(client, conversationIds, me) {
+async function conversationNicknameMaps(client, conversationIds) {
   const ids = [...new Set((conversationIds || []).filter(Boolean))];
-  const self = new Map();
-  const aliases = new Map();
-  if (!ids.length) return { self, aliases };
-  const { data: memberRows, error: memberError } = await client
+  const names = new Map();
+  if (!ids.length) return names;
+  const { data: memberRows, error } = await client
     .from('conversation_members')
     .select('conversation_id, user_id, nickname')
     .in('conversation_id', ids);
-  if (!memberError) {
+  if (!error) {
     for (const row of memberRows || []) {
       const nickname = String(row.nickname || '').trim();
-      if (nickname) self.set(`${row.conversation_id}:${row.user_id}`, nickname);
+      if (nickname) names.set(`${row.conversation_id}:${row.user_id}`, nickname);
     }
   }
-  const { data: aliasRows, error: aliasError } = await client
-    .from('conversation_nicknames')
-    .select('conversation_id, target_user_id, nickname')
-    .eq('set_by_user_id', me)
-    .in('conversation_id', ids);
-  if (!aliasError) {
-    for (const row of aliasRows || []) {
-      const nickname = String(row.nickname || '').trim();
-      if (nickname) aliases.set(`${row.conversation_id}:${row.target_user_id}`, nickname);
-    }
-  }
-  return { self, aliases };
+  return names;
 }
 
 async function hydrateMessages(client, rows, knownNicknames = null) {
@@ -244,13 +232,13 @@ async function hydrateMessages(client, rows, knownNicknames = null) {
   }
   const replyProfiles = await profilesByIds(client, [...replies.values()].map((row) => row.sender_id));
   const replyFiles = await filesByIds(client, [...replies.values()].map((row) => row.file_id));
-  const nicknameMaps = knownNicknames || await conversationNicknameMaps(client, list.map((row) => row.conversation_id), me);
+  const nicknameMaps = knownNicknames || await conversationNicknameMaps(client, list.map((row) => row.conversation_id));
   const result = [];
   for (const row of list) {
     const sender = profile(profiles.get(row.sender_id), me);
     const senderKey = `${row.conversation_id}:${row.sender_id}`;
     if (sender) {
-      sender.name = nicknameMaps.aliases.get(senderKey) || nicknameMaps.self.get(senderKey) || sender.name;
+      sender.name = nicknameMaps.get(senderKey) || sender.name;
     }
     const file = await filePayload(client, files.get(row.file_id));
     const replyRow = row.reply_to_id ? replies.get(row.reply_to_id) : null;
@@ -271,8 +259,7 @@ async function hydrateMessages(client, rows, knownNicknames = null) {
             id: replyRow.id,
             senderName: (() => {
               const replyKey = `${replyRow.conversation_id}:${replyRow.sender_id}`;
-              return nicknameMaps.aliases.get(replyKey)
-                || nicknameMaps.self.get(replyKey)
+              return nicknameMaps.get(replyKey)
                 || profile(replyProfiles.get(replyRow.sender_id), me)?.name
                 || 'Someone';
             })(),
@@ -382,10 +369,9 @@ async function conversationSummaries(client, onlyId = '') {
   if (error) throw new Error(error.message);
   const memberIds = [...new Set((data || []).flatMap((row) => (row.conversation_members || []).map((m) => m.user_id)))];
   const profiles = await profilesByIds(client, memberIds);
-  const nicknameMaps = await conversationNicknameMaps(client, (data || []).map((row) => row.id), me);
-  const nicknameFor = (conversationId, member, base) => (
-    nicknameMaps.aliases.get(`${conversationId}:${member?.user_id}`)
-    || String(member?.nickname || '').trim()
+  const nicknameMaps = await conversationNicknameMaps(client, (data || []).map((row) => row.id));
+  const nicknameFor = (member, base) => (
+    String(member?.nickname || '').trim()
     || base?.name
     || ''
   );
@@ -419,19 +405,16 @@ async function conversationSummaries(client, onlyId = '') {
       myNickname: String(meMember?.nickname || '').trim(),
       peer: peerProfile ? {
         ...peerProfile,
-        name: nicknameFor(row.id, peerMember, peerProfile),
+        name: nicknameFor(peerMember, peerProfile),
         nickname: String(peerMember?.nickname || '').trim(),
-        alias: nicknameMaps.aliases.get(`${row.id}:${peerMember?.user_id}`) || '',
       } : null,
       members: members.map((member) => {
         const base = profile(profiles.get(member.user_id), me) || {};
         const nickname = String(member.nickname || '').trim();
-        const alias = nicknameMaps.aliases.get(`${row.id}:${member.user_id}`) || '';
         return {
           ...base,
-          name: alias || nickname || base.name || 'Study buddy',
+          name: nickname || base.name || 'Study buddy',
           nickname,
-          alias,
           lastReadAt: member.last_read_at || null,
         };
       }).filter((member) => member.id),
@@ -936,6 +919,7 @@ async function apiConversationNicknames(id, body) {
     .eq('conversation_id', id);
   if (error) throw new Error(error.message);
   if (!(members || []).some((member) => member.user_id === me)) fail('Not your conversation.', 403);
+  if (hasPeer && (members || []).length > 2) fail('Open a direct chat to change that name.');
   if (hasSelf) {
     const { error: selfError } = await client.rpc('set_conversation_nickname', {
       cid: id,

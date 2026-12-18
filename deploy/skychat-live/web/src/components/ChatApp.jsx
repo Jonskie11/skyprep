@@ -105,7 +105,6 @@ const STUN_FALLBACK = [
   'stun:global.stun.twilio.com:3478',
 ];
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
-const NICKNAMES_KEY = 'skychat.nicknames';
 
 function isTestProfile(person) {
   const email = String(person?.email || '').toLowerCase();
@@ -353,13 +352,6 @@ export function ChatApp({ token, user, onUserChange }) {
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
   const [mediaViewer, setMediaViewer] = useState(null);
-  const [contactNicknames, setContactNicknames] = useState(() => {
-    try {
-      return JSON.parse(storage.getItem(NICKNAMES_KEY) || '{}');
-    } catch {
-      return {};
-    }
-  });
   const [nicknameOpen, setNicknameOpen] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [selfNicknameDraft, setSelfNicknameDraft] = useState('');
@@ -419,7 +411,6 @@ export function ChatApp({ token, user, onUserChange }) {
   const groupAudioSendersRef = useRef(new Map());
   const remoteVideoRef = useRef(null);
   const localVideoRef = useRef(null);
-  const contactNicknamesRef = useRef(contactNicknames);
   const profileRef = useRef(null);
   const profileButtonRef = useRef(null);
   const embeddedActiveRef = useRef(!embedded);
@@ -547,11 +538,11 @@ export function ChatApp({ token, user, onUserChange }) {
   const displayName = (conversation) => (
     conversation?.kind === 'group'
       ? conversation?.name || 'Study group'
-      : contactNicknames[conversation?.id] || conversation?.peer?.name || 'Someone'
+      : conversation?.peer?.name || 'Someone'
   );
   const memberName = (memberId, fallback = '') => {
     const member = active?.members?.find((item) => item.id === memberId);
-    return member?.alias || member?.nickname || member?.name || fallback;
+    return member?.nickname || member?.name || fallback;
   };
   const activeDisplayName = displayName(active);
   const activeIsGroup = active?.kind === 'group';
@@ -770,7 +761,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const openContactNickname = () => {
     if (!active) return;
     const peer = active.members?.find((member) => member.id === activePeer?.id);
-    setNicknameDraft(contactNicknames[active.id] || peer?.alias || active.peer?.alias || '');
+    setNicknameDraft(peer?.nickname || active.peer?.nickname || '');
     setSelfNicknameDraft(active.myNickname || active.members?.find((member) => member.id === user.id)?.nickname || '');
     setNicknameSaveError('');
     setNicknameOpen(true);
@@ -789,17 +780,6 @@ export function ChatApp({ token, user, onUserChange }) {
         body: activeIsGroup
           ? { selfNickname: selfNext }
           : { selfNickname: selfNext, peerNickname: next },
-      });
-      setContactNicknames((current) => {
-        const map = { ...current };
-        if (next) map[conversationId] = next;
-        else delete map[conversationId];
-        storage.setItem(NICKNAMES_KEY, JSON.stringify(map));
-        try {
-          if (next) storage.setItem(`skychat.nickname.${conversationId}`, next);
-          else storage.removeItem(`skychat.nickname.${conversationId}`);
-        } catch { /* private-mode storage can be unavailable */ }
-        return map;
       });
       setConversations((current) => current.map((item) => (
         item.id === conversationId && result.conversation ? result.conversation : item
@@ -1057,10 +1037,6 @@ export function ChatApp({ token, user, onUserChange }) {
   }, [conversations]);
 
   useEffect(() => {
-    contactNicknamesRef.current = contactNicknames;
-  }, [contactNicknames]);
-
-  useEffect(() => {
     const socket = connectRealtime({ token, user });
     socketRef.current = socket;
 
@@ -1181,8 +1157,7 @@ export function ChatApp({ token, user, onUserChange }) {
       }
       const conversation = conversationsRef.current.find((item) => item.id === payload.conversationId);
       const member = (conversation?.members || []).find((item) => item.id === senderId);
-      const name = member?.alias
-        || member?.nickname
+      const name = member?.nickname
         || conversation?.peer?.name
         || payload.user?.name
         || 'Someone';
@@ -1239,9 +1214,7 @@ export function ChatApp({ token, user, onUserChange }) {
       const caller = conversation?.members?.find((member) => member.id === payload.from?.id);
       const peer = {
         ...payload.from,
-        name: contactNicknamesRef.current[payload.conversationId]
-          || caller?.alias
-          || caller?.nickname
+        name: caller?.nickname
           || conversation?.peer?.name
           || payload.from?.name,
       };
@@ -3355,7 +3328,7 @@ export function ChatApp({ token, user, onUserChange }) {
             </div>
             <div className="profile-nickname">
               <label className="label" htmlFor="skychat-nickname">Account nickname</label>
-              <div className="tiny muted" style={{ marginBottom: 6 }}>Shown in every chat. For a name that applies to one chat, use Nicknames in this chat.</div>
+              <div className="tiny muted" style={{ marginBottom: 6 }}>Shown in every chat. Names set inside a chat stay in that chat and can be changed by either person.</div>
               <input
                 id="skychat-nickname"
                 className="input profile-nickname-input"
@@ -3531,12 +3504,6 @@ export function ChatApp({ token, user, onUserChange }) {
                       size={44}
                     />
                   </button>
-                  {conversation.kind !== 'group' && (
-                    <NoteCloud
-                      note={conversation.peer?.note}
-                      onClick={conversation.peer?.id ? () => setNoteSheetId(conversation.peer.id) : undefined}
-                    />
-                  )}
                   {conversation.kind !== 'group' && isActiveNow(conversation.peer?.lastSeenAt) && (
                     <span className="presence-dot" title="Active now" aria-label="Active now" />
                   )}
@@ -3554,6 +3521,9 @@ export function ChatApp({ token, user, onUserChange }) {
                       </strong>
                       <small>{conversation.lastMessage ? formatTime(conversation.lastMessage.createdAt) : ''}</small>
                     </span>
+                    {conversation.kind !== 'group' && conversation.peer?.note && (
+                      <NoteCloud className="conversation-note-cloud" note={conversation.peer.note} />
+                    )}
                     <span className="conversation-last">{conversation.blocked ? 'Blocked contact' : latestBody(conversation)}</span>
                   </span>
                 </button>
@@ -4550,7 +4520,7 @@ export function ChatApp({ token, user, onUserChange }) {
             </div>
             <div className="modal-body">
               <p className="muted nickname-help">
-                These names apply only inside this conversation. Your name is visible to the people here; the private alias is only visible to you. Nothing changes in your other chats.
+                These names are shared with everyone in this conversation. Anyone here can change either name. Nothing changes in your other chats.
               </p>
               <label className="field">
                 <span className="label"><UserRound size={13} /> Your name in this chat</span>
@@ -4566,14 +4536,14 @@ export function ChatApp({ token, user, onUserChange }) {
               </label>
               {!activeIsGroup && (
                 <label className="field">
-                  <span className="label"><Pencil size={13} /> What you call {activePeer?.name || 'your study buddy'} here</span>
+                  <span className="label"><Pencil size={13} /> Their name in this chat</span>
                   <input
                     className="input"
                     value={nicknameDraft}
                     onChange={(event) => setNicknameDraft(event.target.value)}
                     onKeyDown={(event) => { if (event.key === 'Enter') void saveContactNickname(); }}
                     maxLength={40}
-                    placeholder={activePeer?.nickname || activePeer?.name || 'Study buddy'}
+                    placeholder={activePeer?.name || 'Study buddy'}
                   />
                 </label>
               )}

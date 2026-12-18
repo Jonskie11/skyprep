@@ -177,7 +177,7 @@ export function StoriesRail({ stories, user, loading, note, noteExpiresAt, onAdd
   const noteHoursLeft = noteExpiresAt
     ? Math.max(1, Math.ceil((new Date(noteExpiresAt).getTime() - Date.now()) / 3600000))
     : 24;
-  const notePreview = liveNote;
+  const notePreview = liveNote.length > 16 ? `${liveNote.slice(0, 16)}…` : liveNote;
   const ownGroup = ordered.find((group) => group.owner.id === user.id);
   const noteButton = (
     <button

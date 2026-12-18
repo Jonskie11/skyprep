@@ -129,6 +129,13 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - Conversation summaries and hydrated messages resolve names as: local legacy alias -> viewer-private alias -> member's self nickname -> profile name. Typing indicators, group sender labels, reply previews, and incoming call names use the same resolution.
 - The nickname modal now has "Your name in this chat" and "What you call them here". Clearing both removes the stored names without touching the account nickname.
 
+### v1.16.9 shared chat nicknames and compact notes (2026-12-18)
+
+- Release build `20261218k` is v1.16.9, Android versionCode 38, cache `skyprep-shell-v90` / `skychat-shell-v42`.
+- Chat nicknames are now shared inside the conversation, not viewer-private. Any member can rename themselves or the other person in a direct chat; both see the same names, but those names never leave the conversation. `conversation_nicknames` and the private-alias code were removed.
+- `set_conversation_nickname(cid, target_id, nickname)` now updates `conversation_members.nickname` for any member of the caller's conversation. Names are capped at 40 characters and whitespace-collapsed.
+- Conversation-list notes are back to the compact single-line format: 24-character preview, CSS ellipsis, and an inline note pill under the contact name instead of an avatar overlay. The story note preview is capped at 16 characters again. Full notes still open from the profile.
+
 ### Shared SkyChat sign-in (2026-12-17)
 
 - SkyPrep and SkyChat use the same Supabase project but originally used different Supabase storage keys (`skyprep.supabase` vs `skychat.supabase`), so opening SkyChat in its own tab looked signed out. SkyChat now uses `skyprep.supabase`, and its `App.jsx` bootstraps from `skyprep.skychat.session` when opened directly. The iframe handoff also passes the refresh token.

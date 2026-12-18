@@ -22,14 +22,14 @@ function isActiveNow(lastSeenAt) {
   return Number.isFinite(seen) && seen > 0 && Date.now() - seen < 120000;
 }
 
-export function NoteCloud({ note, onClick, label = 'Profile note' }) {
+export function NoteCloud({ note, onClick, label = 'Profile note', className = 'profile-note-cloud' }) {
   if (!note) return null;
-  const preview = note;
+  const preview = note.length > 24 ? `${note.slice(0, 24)}…` : note;
   if (onClick) {
     return (
       <button
         type="button"
-        className="profile-note-cloud"
+        className={className}
         onClick={(event) => {
           event.stopPropagation();
           onClick();
@@ -43,7 +43,7 @@ export function NoteCloud({ note, onClick, label = 'Profile note' }) {
     );
   }
   return (
-    <span className="profile-note-cloud" title={note}>
+    <span className={className} title={note}>
       <Sparkles size={9} />
       <span>{preview}</span>
     </span>
