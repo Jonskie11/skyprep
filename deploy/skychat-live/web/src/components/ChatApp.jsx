@@ -2,6 +2,7 @@ import { parentStorage, storage } from '../storage.js';
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Ban,
   Bell,
   BellOff,
   Bookmark,
@@ -15,11 +16,15 @@ import {
   Forward,
   Heart,
   Image as ImageIcon,
+  ImagePlus,
+  Images,
   LoaderCircle,
   LockKeyhole,
   LogOut,
   Maximize2,
   MessageSquare,
+  Monitor,
+  MonitorOff,
   Minimize2,
   Mic,
   MicOff,
@@ -39,15 +44,21 @@ import {
   Save,
   Search,
   Send,
+  Settings2,
   ShieldCheck,
   SmilePlus,
   Sparkles,
+  Square,
   Trash2,
+  UserMinus,
   UserPlus,
+  Users,
   Video,
   VideoOff,
   Volume2,
   VolumeX,
+  Play,
+  Pause,
   X,
 } from 'lucide-react';
 import { api, fileUrl, formatBytes, formatTime, setToken } from '../api.js';
@@ -59,8 +70,9 @@ import { decryptConversation, decryptFile, decryptMessage } from '../e2e.js';
 import { canEditMessage, messageEditRemaining } from '../messageEdit.js';
 import { PinLock } from './PinLock.jsx';
 import { clearTrustedDevice } from '../chatPin.js';
-import { ChatBackground, BACKGROUND_PRESETS } from './ChatBackground.jsx';
+import { ChatBackground, BACKGROUND_PRESETS, preparePhoto } from './ChatBackground.jsx';
 import { playChatChime, playReactionPop, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
+import { APP_THEMES, applyAppTheme, readAppTheme, saveAppTheme } from '../themes.js';
 import {
   BuddyQrPanel,
   ContactCard,
@@ -233,6 +245,23 @@ export function ChatApp({ token, user, onUserChange }) {
   const [toast, setToast] = useState('');
   const [newChat, setNewChat] = useState(false);
   const [newChatTab, setNewChatTab] = useState('search');
+  const [groupNameDraft, setGroupNameDraft] = useState('');
+  const [groupMemberIds, setGroupMemberIds] = useState([]);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [threadMenuOpen, setThreadMenuOpen] = useState(false);
+  const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [groupInfoName, setGroupInfoName] = useState('');
+  const [groupInfoPhoto, setGroupInfoPhoto] = useState('');
+  const [groupInfoBusy, setGroupInfoBusy] = useState(false);
+  const [sharedMediaOpen, setSharedMediaOpen] = useState(false);
+  const [quickEmojiDraft, setQuickEmojiDraft] = useState('');
+  const [quickEmojiOpen, setQuickEmojiOpen] = useState(false);
+  const [blockedIds, setBlockedIds] = useState([]);
+  const [blockedOpen, setBlockedOpen] = useState(false);
+  const [appTheme, setAppTheme] = useState(() => readAppTheme());
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [playingVoiceId, setPlayingVoiceId] = useState('');
   const [search, setSearch] = useState('');
   const [people, setPeople] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -319,12 +348,26 @@ export function ChatApp({ token, user, onUserChange }) {
   const lockedRef = useRef(true);
   lockedRef.current = locked;
   const pendingIce = useRef([]);
+  const groupPcRef = useRef(new Map());
+  const groupPendingIceRef = useRef(new Map());
+  const groupAudioSendersRef = useRef(new Map());
   const remoteVideoRef = useRef(null);
   const localVideoRef = useRef(null);
   const contactNicknamesRef = useRef(contactNicknames);
   const embeddedActiveRef = useRef(!embedded);
   embeddedActiveRef.current = embeddedActive;
   const longPressRef = useRef({ timer: 0, x: 0, y: 0, fired: false });
+  const groupPhotoRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const recordChunksRef = useRef([]);
+  const recordStreamRef = useRef(null);
+  const recordTimerRef = useRef(0);
+  const screenStreamRef = useRef(null);
+  const cameraStreamRef = useRef(null);
+  const voiceAudioRef = useRef(null);
+  const blockedIdsRef = useRef([]);
+
+  blockedIdsRef.current = blockedIds;
 
   const active = conversations.find((conversation) => conversation.id === activeId) || null;
   const activePeer = active?.peer || null;
@@ -412,9 +455,44 @@ export function ChatApp({ token, user, onUserChange }) {
     if (fileRef.current) fileRef.current.value = '';
     if (mediaRef.current) mediaRef.current.value = '';
   };
-  const displayName = (conversation) => contactNicknames[conversation?.id] || conversation?.peer?.name || 'Someone';
+  const displayName = (conversation) => (
+    conversation?.kind === 'group'
+      ? conversation?.name || 'Study group'
+      : contactNicknames[conversation?.id] || conversation?.peer?.name || 'Someone'
+  );
   const activeDisplayName = displayName(active);
+  const activeIsGroup = active?.kind === 'group';
   const activePeerDisplay = activePeer ? { ...activePeer, name: activeDisplayName } : activePeer;
+  const activeAvatar = activeIsGroup
+    ? { name: activeDisplayName, avatarUrl: active?.photo || '', accent: 'sky' }
+    : activePeerDisplay;
+
+  useEffect(() => {
+    applyAppTheme(appTheme);
+    if (appTheme !== 'system' || !window.matchMedia) return undefined;
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => applyAppTheme('system');
+    query.addEventListener?.('change', sync);
+    return () => query.removeEventListener?.('change', sync);
+  }, [appTheme]);
+
+  useEffect(() => {
+    let live = true;
+    if (locked) return undefined;
+    api('/api/blocks')
+      .then((result) => { if (live) setBlockedIds(result.blockedIds || []); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [locked]);
+
+  useEffect(() => () => {
+    window.clearInterval(recordTimerRef.current);
+    recordStreamRef.current?.getTracks().forEach((track) => track.stop());
+    if (mediaRecorderRef.current) {
+      mediaRecorderRef.current.onstop = null;
+      if (mediaRecorderRef.current.state === 'recording') mediaRecorderRef.current.stop();
+    }
+  }, []);
 
   const setCallState = (next) => {
     callRef.current = next;
@@ -544,8 +622,21 @@ export function ChatApp({ token, user, onUserChange }) {
   }, [locked]);
 
   useEffect(() => {
+    cancelVoiceRecording();
     setRowMenu('');
+    setThreadMenuOpen(false);
+    setGroupInfoOpen(false);
+    setSharedMediaOpen(false);
   }, [activeId]);
+
+  useEffect(() => {
+    if (!threadMenuOpen) return undefined;
+    const closeMenu = (event) => {
+      if (!event.target.closest('.thread-actions')) setThreadMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeMenu);
+    return () => document.removeEventListener('pointerdown', closeMenu);
+  }, [threadMenuOpen]);
 
   useEffect(() => {
     if (!rowMenu) return undefined;
@@ -770,7 +861,37 @@ export function ChatApp({ token, user, onUserChange }) {
       setTyping(payload.typing ? `${payload.user?.name || 'Someone'} is typing…` : '');
     });
     socket.on('call:offer', (payload) => {
-      if (callRef.current) {
+      if (payload.to && payload.to !== user.id) return;
+      if (blockedIdsRef.current.includes(payload.from?.id)) return;
+      const current = callRef.current;
+      if (current?.group && current.status === 'active' && payload.group && payload.conversationId === current.conversationId) {
+        const remoteId = payload.from?.id || '';
+        if (!remoteId || groupPcRef.current.has(remoteId)) return;
+        const stream = localStreamRef.current;
+        if (!stream) return;
+        void (async () => {
+          try {
+            const pc = makeGroupPeer(payload.conversationId, remoteId);
+            stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+            groupAudioSendersRef.current.set(remoteId, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
+            if (payload.video && !stream.getVideoTracks().length) pc.addTransceiver('video', { direction: 'recvonly' });
+            await pc.setRemoteDescription(payload.sdp);
+            const queued = groupPendingIceRef.current.get(remoteId) || [];
+            for (const candidate of queued.splice(0)) await pc.addIceCandidate(candidate);
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            socket.emit('call:answer', {
+              conversationId: payload.conversationId,
+              to: remoteId,
+              sdp: pc.localDescription || answer,
+            });
+          } catch (err) {
+            showToast(`Could not join that group call: ${err.message}`);
+          }
+        })();
+        return;
+      }
+      if (current) {
         socket.emit('call:end', { conversationId: payload.conversationId });
         return;
       }
@@ -783,11 +904,16 @@ export function ChatApp({ token, user, onUserChange }) {
       setCallState({
         status: 'incoming',
         incoming: true,
+        group: Boolean(payload.group),
+        callId: payload.callId || '',
         callerId: payload.from?.id || '',
         video: Boolean(payload.video),
         peer,
+        groupName: payload.groupName || '',
+        members: payload.members || [],
         conversationId: payload.conversationId,
         sdp: payload.sdp,
+        remoteStreams: {},
         startedAt: Date.now(),
         connectedAt: null,
       });
@@ -810,12 +936,52 @@ export function ChatApp({ token, user, onUserChange }) {
         }
       }
     });
+    socket.on('call:joined', (payload) => {
+      const current = callRef.current;
+      if (!current?.group || current.status !== 'active' || payload.conversationId !== current.conversationId) return;
+      const joinedId = payload.from?.id || '';
+      if (!joinedId || joinedId === user.id || joinedId === current.callerId) return;
+      const members = [...(current.members || [])];
+      for (const member of payload.members || []) {
+        if (!members.some((item) => item.id === member.id)) members.push(member);
+      }
+      setCallState({ ...current, members });
+      if (groupPcRef.current.has(joinedId)) return;
+      if (String(user.id) >= String(joinedId)) return;
+      const stream = localStreamRef.current;
+      if (!stream) return;
+      void (async () => {
+        try {
+          const pc = makeGroupPeer(current.conversationId, joinedId);
+          stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+          groupAudioSendersRef.current.set(joinedId, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
+          if (current.video && !stream.getVideoTracks().length) pc.addTransceiver('video', { direction: 'recvonly' });
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          socket.emit('call:offer', {
+            conversationId: current.conversationId,
+            to: joinedId,
+            group: true,
+            callId: current.callId,
+            groupName: current.peer?.name || 'Study group',
+            members,
+            sdp: pc.localDescription || offer,
+            video: Boolean(current.video),
+          });
+        } catch (err) {
+          showToast(`Could not connect to that group member: ${err.message}`);
+        }
+      })();
+    });
     socket.on('call:answer', async (payload) => {
-      if (!pcRef.current) return;
+      const remoteId = payload.from?.id || '';
+      const groupPc = remoteId ? groupPcRef.current.get(remoteId) : null;
+      const pc = groupPc || pcRef.current;
+      if (!pc) return;
       try {
-        await pcRef.current.setRemoteDescription(payload.sdp);
-        const queued = pendingIce.current.splice(0);
-        for (const candidate of queued) await pcRef.current.addIceCandidate(candidate);
+        await pc.setRemoteDescription(payload.sdp);
+        const queued = groupPc ? (groupPendingIceRef.current.get(remoteId) || []).splice(0) : pendingIce.current.splice(0);
+        for (const candidate of queued) await pc.addIceCandidate(candidate);
         markCallActive();
       } catch (err) {
         showToast(`Call answer failed: ${err.message}`);
@@ -823,6 +989,18 @@ export function ChatApp({ token, user, onUserChange }) {
     });
     socket.on('call:ice', async (payload) => {
       if (!payload?.candidate) return;
+      const remoteId = payload.from?.id || '';
+      const groupPc = remoteId ? groupPcRef.current.get(remoteId) : null;
+      if (groupPc) {
+        if (!groupPc.remoteDescription) {
+          const queue = groupPendingIceRef.current.get(remoteId) || [];
+          queue.push(payload.candidate);
+          groupPendingIceRef.current.set(remoteId, queue);
+          return;
+        }
+        try { await groupPc.addIceCandidate(payload.candidate); } catch { /* stale candidate */ }
+        return;
+      }
       if (!pcRef.current || !pcRef.current.remoteDescription) {
         pendingIce.current.push(payload.candidate);
         return;
@@ -833,7 +1011,25 @@ export function ChatApp({ token, user, onUserChange }) {
         // A stale candidate can arrive after the call ends.
       }
     });
-    socket.on('call:end', (payload) => cleanupCall(false, payload?.reason || 'hangup', payload));
+    socket.on('call:end', (payload) => {
+      const remoteId = payload?.from?.id || '';
+      if (remoteId && groupPcRef.current.has(remoteId)) {
+        const pc = groupPcRef.current.get(remoteId);
+        try { pc.close(); } catch { /* best effort */ }
+        groupPcRef.current.delete(remoteId);
+        groupPendingIceRef.current.delete(remoteId);
+        groupAudioSendersRef.current.delete(remoteId);
+        const current = callRef.current;
+        if (current) {
+          const remoteStreams = { ...(current.remoteStreams || {}) };
+          delete remoteStreams[remoteId];
+          setCallState({ ...current, remoteStreams });
+          if (!groupPcRef.current.size && current.group) cleanupCall(false, payload?.reason || 'hangup', payload);
+        }
+        return;
+      }
+      cleanupCall(false, payload?.reason || 'hangup', payload);
+    });
 
     return () => {
       stopRingtone();
@@ -987,6 +1183,104 @@ export function ChatApp({ token, user, onUserChange }) {
     } finally {
       setSending(false);
     }
+  };
+
+  const sendQuickEmoji = async () => {
+    if (!active || sending) return;
+    await sendMessage({ body: active.quickEmoji || '❤️', kind: 'text', meta: null });
+  };
+
+  const startVoiceRecording = async () => {
+    if (recording || sending) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast('Voice messages are not supported in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((type) => MediaRecorder.isTypeSupported(type)) || '';
+      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      recordChunksRef.current = [];
+      recordStreamRef.current = stream;
+      recorder.ondataavailable = (event) => {
+        if (event.data?.size) recordChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        recordStreamRef.current = null;
+        const seconds = Math.max(1, Math.round((Date.now() - (recorder.startedAt || Date.now())) / 1000));
+        const blob = new Blob(recordChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        recordChunksRef.current = [];
+        if (blob.size > 0) void sendVoiceBlob(blob, seconds);
+      };
+      recorder.startedAt = Date.now();
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((value) => value + 1);
+      }, 1000);
+    } catch (err) {
+      showToast(`Could not start recording: ${err.message}`);
+    }
+  };
+
+  const stopVoiceRecording = () => {
+    window.clearInterval(recordTimerRef.current);
+    recordTimerRef.current = 0;
+    setRecording(false);
+    if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop();
+    mediaRecorderRef.current = null;
+  };
+
+  const cancelVoiceRecording = () => {
+    window.clearInterval(recordTimerRef.current);
+    recordTimerRef.current = 0;
+    recordChunksRef.current = [];
+    recordStreamRef.current?.getTracks().forEach((track) => track.stop());
+    recordStreamRef.current = null;
+    setRecording(false);
+    if (mediaRecorderRef.current) {
+      mediaRecorderRef.current.onstop = null;
+      if (mediaRecorderRef.current.state === 'recording') mediaRecorderRef.current.stop();
+    }
+    mediaRecorderRef.current = null;
+  };
+
+  const sendVoiceBlob = async (blob, seconds) => {
+    if (!active) return;
+    const extension = blob.type.includes('mp4') ? 'm4a' : 'webm';
+    const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
+    const form = new FormData();
+    form.append('file', file);
+    form.append('kind', 'voice');
+    form.append('meta', JSON.stringify({ voice: { duration: seconds, mime: file.type } }));
+    if (replyTo?.id) form.append('replyToId', replyTo.id);
+    try {
+      setSending(true);
+      const result = await api(`/api/conversations/${active.id}/messages`, { form });
+      cacheMessage(active.id, result.message);
+      setMessages((current) => mergeMessage(current, result.message));
+      setReplyTo(null);
+      loadConversations();
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const toggleVoicePlayback = (message) => {
+    const audio = voiceAudioRef.current;
+    if (!audio) return;
+    if (playingVoiceId === message.id) {
+      audio.pause();
+      setPlayingVoiceId('');
+      return;
+    }
+    audio.src = message.file?.url || '';
+    audio.play().then(() => setPlayingVoiceId(message.id)).catch(() => showToast('The voice message could not play.'));
   };
 
   const reactToMessage = async (message, value) => {
@@ -1145,6 +1439,138 @@ export function ChatApp({ token, user, onUserChange }) {
     }
   };
 
+  const toggleGroupMember = (personId) => {
+    setGroupMemberIds((current) => current.includes(personId)
+      ? current.filter((id) => id !== personId)
+      : [...current, personId]);
+  };
+
+  const createGroup = async () => {
+    if (!groupMemberIds.length || groupBusy) {
+      showToast('Choose at least one study buddy for the group.');
+      return;
+    }
+    setGroupBusy(true);
+    try {
+      const result = await api('/api/conversations', {
+        body: { kind: 'group', name: groupNameDraft.trim() || 'Study group', memberIds: groupMemberIds },
+      });
+      setNewChat(false);
+      setGroupNameDraft('');
+      setGroupMemberIds([]);
+      await loadConversations();
+      await openConversation(result.conversation.id, result.conversation);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setGroupBusy(false);
+    }
+  };
+
+  const openGroupInfo = () => {
+    if (!active) return;
+    setGroupInfoName(active.name || 'Study group');
+    setGroupInfoPhoto(active.photo || '');
+    setThreadMenuOpen(false);
+    setGroupInfoOpen(true);
+  };
+
+  const saveGroupInfo = async () => {
+    if (!active || groupInfoBusy) return;
+    setGroupInfoBusy(true);
+    try {
+      const result = await api(`/api/conversations/${active.id}`, {
+        method: 'PATCH',
+        body: { name: groupInfoName.trim() || 'Study group', photo: groupInfoPhoto },
+      });
+      setConversations((current) => current.map((item) => item.id === active.id ? { ...item, ...result.conversation } : item));
+      setGroupInfoOpen(false);
+      showToast('Group updated.');
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setGroupInfoBusy(false);
+    }
+  };
+
+  const uploadGroupPhoto = async (file) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Choose an image for the group photo.');
+      return;
+    }
+    try {
+      setGroupInfoPhoto(await preparePhoto(file));
+    } catch (err) {
+      showToast(err.message || 'The group photo could not be prepared.');
+    }
+  };
+
+  const leaveGroup = async () => {
+    if (!active || active.kind !== 'group') return;
+    if (!window.confirm(`Leave “${activeDisplayName}”?`)) return;
+    try {
+      await api(`/api/conversations/${active.id}/leave`, { method: 'POST' });
+      removeCachedConversation(active.id);
+      setConversations((current) => current.filter((item) => item.id !== active.id));
+      setActiveId('');
+      activeIdRef.current = '';
+      setMessages([]);
+      setGroupInfoOpen(false);
+      setThreadMenuOpen(false);
+      setMobileList(true);
+      showToast('You left the group.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const blockPeer = async () => {
+    if (!activePeer) return;
+    if (!window.confirm(`Block ${activeDisplayName}? They will not be able to message or call you.`)) return;
+    try {
+      await api(`/api/blocks/${activePeer.id}`, { method: 'POST' });
+      setBlockedIds((current) => [...new Set([...current, activePeer.id])]);
+      setConversations((current) => current.map((item) => item.peer?.id === activePeer.id ? { ...item, blocked: true } : item));
+      setThreadMenuOpen(false);
+      showToast('Contact blocked.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const unblockPeer = async (personId) => {
+    try {
+      await api(`/api/blocks/${personId}`, { method: 'DELETE' });
+      setBlockedIds((current) => current.filter((id) => id !== personId));
+      setConversations((current) => current.map((item) => item.peer?.id === personId ? { ...item, blocked: false } : item));
+      showToast('Contact unblocked.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const saveQuickEmoji = async () => {
+    if (!active) return;
+    const emoji = firstGrapheme(quickEmojiDraft);
+    if (!emoji) {
+      showToast('Choose an emoji first.');
+      return;
+    }
+    try {
+      const result = await api(`/api/conversations/${active.id}`, {
+        method: 'PATCH',
+        body: { quickEmoji: emoji },
+      });
+      setConversations((current) => current.map((item) => item.id === active.id ? { ...item, ...result.conversation } : item));
+      setQuickEmojiOpen(false);
+      setQuickEmojiDraft('');
+      showToast('Quick emoji updated for both of you.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
   const copyMyBuddyCode = async () => {
     if (!user.buddyCode) return;
     await copyText(user.buddyCode);
@@ -1229,7 +1655,16 @@ export function ChatApp({ token, user, onUserChange }) {
     if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
     callTimeoutRef.current = 0;
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
+    screenStreamRef.current?.getTracks().forEach((track) => track.stop());
+    screenStreamRef.current = null;
+    cameraStreamRef.current = null;
     pcRef.current?.close();
+    for (const pc of groupPcRef.current.values()) {
+      try { pc.close(); } catch { /* best effort */ }
+    }
+    groupPcRef.current.clear();
+    groupPendingIceRef.current.clear();
+    groupAudioSendersRef.current.clear();
     localStreamRef.current = null;
     audioSenderRef.current = null;
     remoteStreamRef.current = null;
@@ -1278,6 +1713,50 @@ export function ChatApp({ token, user, onUserChange }) {
     return pc;
   };
 
+  const makeGroupPeer = (conversationId, remoteId) => {
+    const pc = new RTCPeerConnection(rtcConfiguration());
+    pc.onicecandidate = (event) => {
+      if (event.candidate && socketRef.current) {
+        socketRef.current.emit('call:ice', {
+          conversationId,
+          to: remoteId,
+          candidate: event.candidate.toJSON ? event.candidate.toJSON() : event.candidate,
+        });
+      }
+    };
+    pc.ontrack = (event) => {
+      const current = callRef.current;
+      if (!current) return;
+      const stream = new MediaStream();
+      for (const track of current.remoteStreams?.[remoteId]?.getTracks() || []) stream.addTrack(track);
+      const tracks = event.streams[0]?.getTracks() || (event.track ? [event.track] : []);
+      for (const track of tracks) {
+        if (!stream.getTracks().some((existing) => existing.id === track.id)) stream.addTrack(track);
+      }
+      if (!stream.getTracks().length) return;
+      const remoteStreams = { ...(current.remoteStreams || {}), [remoteId]: stream };
+      setCallState({ ...current, remoteStreams });
+    };
+    pc.onconnectionstatechange = () => {
+      if (groupPcRef.current.get(remoteId) !== pc) return;
+      if (pc.connectionState === 'connected') {
+        markCallActive();
+      } else if (pc.connectionState === 'failed') {
+        showToast('A group call participant could not connect.');
+        try { pc.close(); } catch { /* best effort */ }
+        groupPcRef.current.delete(remoteId);
+        const current = callRef.current;
+        if (current) {
+          const remoteStreams = { ...(current.remoteStreams || {}) };
+          delete remoteStreams[remoteId];
+          setCallState({ ...current, remoteStreams });
+        }
+      }
+    };
+    groupPcRef.current.set(remoteId, pc);
+    return pc;
+  };
+
   const mediaHelp = (error) => {
     const name = String(error?.name || '');
     if (name === 'NotAllowedError' || name === 'SecurityError') {
@@ -1318,6 +1797,7 @@ export function ChatApp({ token, user, onUserChange }) {
               stream.getAudioTracks().forEach((track) => replacement.addTrack(track));
               initialTrack.stop();
               localStreamRef.current = replacement;
+              cameraStreamRef.current = replacement;
               return {
                 stream: replacement,
                 localVideo: true,
@@ -1333,6 +1813,7 @@ export function ChatApp({ token, user, onUserChange }) {
         }
       }
       localStreamRef.current = stream;
+      cameraStreamRef.current = stream;
       const cameraId = initialTrack?.getSettings?.().deviceId || '';
       return { stream, localVideo: stream.getVideoTracks().length > 0, videoError: '', cameraId };
     };
@@ -1359,6 +1840,7 @@ export function ChatApp({ token, user, onUserChange }) {
             audioError = 'Microphone unavailable; the other person can see you but cannot hear you.';
           }
           localStreamRef.current = videoOnly;
+          cameraStreamRef.current = videoOnly;
           return {
             stream: videoOnly,
             localVideo: true,
@@ -1394,8 +1876,77 @@ export function ChatApp({ token, user, onUserChange }) {
     }
   };
 
+  const startGroupCall = async (video) => {
+    if (!active || !activeIsGroup) return;
+    const peers = (active.members || []).filter((member) => member.id !== user.id);
+    if (!peers.length) {
+      showToast('There is no one else in this group yet.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast('This browser does not support calls.');
+      return;
+    }
+    try {
+      const { stream, localVideo, videoError, cameraId } = await getMedia(video);
+      const callId = crypto.randomUUID?.() || `call-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      callLogDoneRef.current = false;
+      setCallState({
+        status: 'outgoing',
+        incoming: false,
+        group: true,
+        callId,
+        callerId: user.id,
+        video: Boolean(video),
+        localVideo,
+        videoError,
+        cameraId,
+        peer: { name: activeDisplayName, avatarUrl: active.photo || '', accent: 'sky' },
+        members: active.members || [],
+        conversationId: active.id,
+        localStream: stream,
+        remoteStreams: {},
+        startedAt: Date.now(),
+        connectedAt: null,
+      });
+      startRingtone('outgoing');
+      for (const member of peers) {
+        const pc = makeGroupPeer(active.id, member.id);
+        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+        groupAudioSendersRef.current.set(member.id, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
+        if (video && !localVideo) pc.addTransceiver('video', { direction: 'recvonly' });
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socketRef.current?.emit('call:offer', {
+          conversationId: active.id,
+          to: member.id,
+          group: true,
+          callId,
+          groupName: activeDisplayName,
+          members: active.members || [],
+          sdp: pc.localDescription || offer,
+          video: Boolean(video),
+        });
+      }
+      if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
+      callTimeoutRef.current = window.setTimeout(() => {
+        if (callRef.current?.status !== 'active') {
+          showToast('No answer. The group call was cancelled.');
+          cleanupCall(true, 'timeout');
+        }
+      }, 45000);
+    } catch (err) {
+      cleanupCall(false);
+      showToast(`Could not start the group call: ${err.message}`);
+    }
+  };
+
   const startCall = async (video) => {
     setCallMinimized(false);
+    if (activeIsGroup) {
+      await startGroupCall(video);
+      return;
+    }
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
       void Notification.requestPermission();
     }
@@ -1472,16 +2023,24 @@ export function ChatApp({ token, user, onUserChange }) {
     stopRingtone();
     try {
       const { stream, localVideo, videoError, cameraId } = await getMedia(withVideo);
-      const pc = makePeer(incoming.conversationId);
+      const groupCall = Boolean(incoming.group);
+      const pc = groupCall
+        ? makeGroupPeer(incoming.conversationId, incoming.callerId)
+        : makePeer(incoming.conversationId);
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-      audioSenderRef.current = pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null;
+      const sender = pc.getSenders().find((item) => item.track?.kind === 'audio') || null;
+      if (groupCall) groupAudioSendersRef.current.set(incoming.callerId, sender);
+      else audioSenderRef.current = sender;
       await pc.setRemoteDescription(incoming.sdp);
-      const queued = pendingIce.current.splice(0);
+      const queued = groupCall
+        ? (groupPendingIceRef.current.get(incoming.callerId) || []).splice(0)
+        : pendingIce.current.splice(0);
       for (const candidate of queued) await pc.addIceCandidate(candidate);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       socketRef.current?.emit('call:answer', {
         conversationId: incoming.conversationId,
+        to: incoming.callerId,
         sdp: pc.localDescription || answer,
       });
       if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
@@ -1490,14 +2049,24 @@ export function ChatApp({ token, user, onUserChange }) {
         ...incoming,
         incoming: false,
         status: 'active',
-        video: Boolean(withVideo),
+        video: groupCall ? Boolean(incoming.video) : Boolean(withVideo),
         localVideo,
         videoError,
         cameraId,
         localStream: stream,
-        remoteStream: callRef.current?.remoteStream || incoming.remoteStream || null,
+        remoteStream: groupCall ? null : (callRef.current?.remoteStream || incoming.remoteStream || null),
+        remoteStreams: groupCall ? (callRef.current?.remoteStreams || {}) : {},
         connectedAt: Date.now(),
       });
+      if (groupCall) {
+        socketRef.current?.emit('call:joined', {
+          conversationId: incoming.conversationId,
+          group: true,
+          callId: incoming.callId,
+          groupName: incoming.groupName,
+          members: incoming.members || [],
+        });
+      }
     } catch (err) {
       cleanupCall();
       showToast(`Could not answer: ${err.message}`);
@@ -1508,8 +2077,8 @@ export function ChatApp({ token, user, onUserChange }) {
     const next = !muted;
     const track = localStreamRef.current?.getAudioTracks()[0] || null;
     if (track) track.enabled = !next;
-    const sender = audioSenderRef.current;
-    if (sender) {
+    const senders = [audioSenderRef.current, ...groupAudioSendersRef.current.values()].filter(Boolean);
+    for (const sender of senders) {
       if (next) void sender.replaceTrack(null).catch(() => {});
       else if (track) void sender.replaceTrack(track).catch(() => {});
     }
@@ -1540,22 +2109,30 @@ export function ChatApp({ token, user, onUserChange }) {
   }, [call?.video, call?.status, call?.cameraId]);
 
   const switchCamera = async (deviceId) => {
-    if (!deviceId || !pcRef.current) return;
+    const pcs = groupPcRef.current.size ? [...groupPcRef.current.values()] : [pcRef.current].filter(Boolean);
+    if (!deviceId || !pcs.length) return;
     try {
+      if (screenStreamRef.current) await stopScreenShare();
       const videoOnly = await navigator.mediaDevices.getUserMedia({
         video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
       });
       const track = videoOnly.getVideoTracks()[0];
-      const sender = pcRef.current.getSenders().find((item) => item.track?.kind === 'video');
-      if (!sender) {
+      let replaced = 0;
+      for (const pc of pcs) {
+        const sender = pc.getSenders().find((item) => item.track?.kind === 'video');
+        if (!sender) continue;
+        await sender.replaceTrack(track);
+        replaced += 1;
+      }
+      if (!replaced) {
         videoOnly.getTracks().forEach((item) => item.stop());
         throw new Error('The video sender is not ready yet.');
       }
-      await sender.replaceTrack(track);
       const previous = localStreamRef.current;
       previous?.getVideoTracks().forEach((item) => item.stop());
       const next = new MediaStream([track, ...(previous?.getAudioTracks() || [])]);
       localStreamRef.current = next;
+      cameraStreamRef.current = next;
       const current = callRef.current;
       if (current) {
         setCallState({ ...current, localStream: next, localVideo: true, videoError: '', cameraId: deviceId });
@@ -1565,6 +2142,61 @@ export function ChatApp({ token, user, onUserChange }) {
       showToast('Camera switched.', 1800);
     } catch (error) {
       showToast(mediaHelp(error));
+    }
+  };
+
+  const stopScreenShare = async () => {
+    const screen = screenStreamRef.current;
+    screenStreamRef.current = null;
+    screen?.getTracks().forEach((track) => track.stop());
+    const cameraTrack = cameraStreamRef.current?.getVideoTracks()[0] || null;
+    const pcs = groupPcRef.current.size ? [...groupPcRef.current.values()] : [pcRef.current].filter(Boolean);
+    for (const pc of pcs) {
+      const sender = pc.getSenders().find((item) => item.track?.kind === 'video' || item.__skychatVideo);
+      if (sender) {
+        try { await sender.replaceTrack(cameraTrack); } catch { /* the peer may be gone */ }
+      }
+    }
+    const audio = localStreamRef.current?.getAudioTracks() || [];
+    const next = new MediaStream([...(cameraTrack ? [cameraTrack] : []), ...audio]);
+    localStreamRef.current = next;
+    if (callRef.current) setCallState({ ...callRef.current, screenSharing: false, localStream: next });
+  };
+
+  const toggleScreenShare = async () => {
+    const pcs = groupPcRef.current.size ? [...groupPcRef.current.values()] : [pcRef.current].filter(Boolean);
+    if (!pcs.length || !navigator.mediaDevices?.getDisplayMedia) {
+      showToast('Screen sharing is not supported in this browser.');
+      return;
+    }
+    if (screenStreamRef.current) {
+      await stopScreenShare();
+      showToast('Screen sharing stopped.', 1800);
+      return;
+    }
+    try {
+      const screen = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
+      const track = screen.getVideoTracks()[0];
+      if (!track) throw new Error('No screen was selected.');
+      for (const pc of pcs) {
+        let sender = pc.getSenders().find((item) => item.track?.kind === 'video' || item.__skychatVideo);
+        if (!sender) {
+          sender = pc.addTrack(track, screen);
+          sender.__skychatVideo = true;
+        } else {
+          sender.__skychatVideo = true;
+          await sender.replaceTrack(track);
+        }
+      }
+      screenStreamRef.current = screen;
+      track.onended = () => { void stopScreenShare(); };
+      const audio = localStreamRef.current?.getAudioTracks() || [];
+      const next = new MediaStream([track, ...audio]);
+      localStreamRef.current = next;
+      if (callRef.current) setCallState({ ...callRef.current, screenSharing: true, localStream: next });
+      showToast('Screen sharing started.', 2200);
+    } catch (err) {
+      if (err?.name !== 'NotAllowedError') showToast(`Could not share screen: ${err.message}`);
     }
   };
 
@@ -1747,6 +2379,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const latestBody = (conversation) => {
     const message = conversation.lastMessage;
     if (!message) return 'Say hello';
+    if (message.kind === 'voice') return `Voice message · ${formatCallDuration(message.meta?.voice?.duration || 0)}`;
     if (message.kind === 'call') {
       const callLog = message.meta?.call;
       if (callLog?.status === 'completed') return `${callLog.type === 'video' ? 'Video' : 'Voice'} call · ${formatCallDuration(callLog.duration)}`;
@@ -1797,6 +2430,7 @@ export function ChatApp({ token, user, onUserChange }) {
       ].filter(Boolean).join(' ').toLowerCase().includes(searchQuery))
     : shownMessages;
   const savedMessages = messages.filter((message) => savedIds.includes(message.id));
+  const sharedMedia = messages.filter((message) => message.file && message.kind !== 'voice');
 
   const callOverlay = call && !callMinimized ? (
     <CallOverlay
@@ -1811,6 +2445,8 @@ export function ChatApp({ token, user, onUserChange }) {
       onMinimize={() => setCallMinimized(true)}
       cameras={cameras}
       onCameraDevice={switchCamera}
+      onScreenShare={toggleScreenShare}
+      screenSharing={Boolean(call.screenSharing)}
       remoteVideoRef={remoteVideoRef}
       localVideoRef={localVideoRef}
     />
@@ -1907,6 +2543,33 @@ export function ChatApp({ token, user, onUserChange }) {
               {soundOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
               Message sound: {soundOn ? 'on' : 'off'}
             </button>
+            <div className="profile-themes">
+              <span className="label"><Palette size={13} /> App theme</span>
+              <div className="profile-theme-grid">
+                {APP_THEMES.map((theme) => (
+                  <button
+                    type="button"
+                    key={theme.id}
+                    className={`profile-theme ${appTheme === theme.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setAppTheme(theme.id);
+                      saveAppTheme(theme.id);
+                    }}
+                    title={theme.note}
+                  >
+                    <span className={`theme-dot theme-dot-${theme.skin}`} />
+                    {theme.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="profile-action"
+              onClick={() => { setProfileOpen(false); setBlockedOpen(true); }}
+            >
+              <Ban size={15} /> Blocked contacts
+            </button>
             <button
               type="button"
               className="profile-action"
@@ -1962,13 +2625,21 @@ export function ChatApp({ token, user, onUserChange }) {
                 className="conversation-open"
                 onClick={() => openConversation(conversation.id)}
               >
-                <Avatar user={conversation.peer && { ...conversation.peer, name: displayName(conversation) }} size={44} />
+                <Avatar
+                  user={conversation.kind === 'group'
+                    ? { name: displayName(conversation), avatarUrl: conversation.photo || '', accent: 'sky' }
+                    : conversation.peer && { ...conversation.peer, name: displayName(conversation) }}
+                  size={44}
+                />
                 <span className="conversation-copy">
                   <span className="conversation-top">
-                    <strong>{displayName(conversation)}</strong>
+                    <strong>
+                      {displayName(conversation)}
+                      {conversation.kind === 'group' && <Users size={12} className="conversation-group-mark" />}
+                    </strong>
                     <small>{conversation.lastMessage ? formatTime(conversation.lastMessage.createdAt) : ''}</small>
                   </span>
-                  <span className="conversation-last">{latestBody(conversation)}</span>
+                  <span className="conversation-last">{conversation.blocked ? 'Blocked contact' : latestBody(conversation)}</span>
                 </span>
               </button>
               <div className="conversation-more-wrap">
@@ -2013,6 +2684,8 @@ export function ChatApp({ token, user, onUserChange }) {
 
       <section
         className={`chat-thread ${!mobileList ? 'mobile-show' : ''}`}
+        data-chat-theme={chatBg?.preset || undefined}
+        data-chat-tone={BACKGROUND_PRESETS.find((item) => item.id === chatBg?.preset)?.tone || undefined}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -2037,37 +2710,77 @@ export function ChatApp({ token, user, onUserChange }) {
               <button type="button" className="icon-btn mobile-only" onClick={() => setMobileList(true)} aria-label="Back to chats">
                 <ArrowLeft size={19} />
               </button>
-              <Avatar user={activePeerDisplay} size={40} />
+              <Avatar user={activeAvatar} size={40} />
               <div className="thread-title">
                 <strong>{activeDisplayName}</strong>
-                <span>{typing || (activePeer?.email || 'Private conversation')}</span>
+                <span>{typing || (activeIsGroup ? `${active.members?.length || 1} members` : (activePeer?.email || 'Private conversation'))}</span>
               </div>
               <div className="thread-actions">
                 {!embedded && <span className="pin-badge" title="This chat is locked with your 4-digit PIN."><LockKeyhole size={11} /> PIN protected</span>}
-                <button type="button" className="icon-btn" onClick={openContactNickname} aria-label="Set contact nickname" title="Set contact nickname">
-                  <Pencil size={16} />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setThreadMenuOpen((open) => !open)}
+                  aria-label="Conversation options"
+                  aria-expanded={threadMenuOpen}
+                >
+                  <MoreVertical size={19} />
                 </button>
-                <button type="button" className="icon-btn" onClick={() => setSearchOpen((value) => !value)} aria-label="Search this chat" title="Search this chat">
-                  <Search size={17} />
-                </button>
-                <button type="button" className="icon-btn" onClick={() => setSavedOpen(true)} aria-label="Saved messages" title="Saved messages">
-                  <span className="thread-icon-wrap">
-                    <Bookmark size={17} />
-                    {savedIds.length > 0 && <span className="thread-badge">{savedIds.length}</span>}
-                  </span>
-                </button>
-                <button type="button" className="icon-btn" onClick={() => setBgOpen(true)} aria-label="Chat background" title="Chat background">
-                  <Palette size={17} />
-                </button>
-                <button type="button" className="icon-btn danger-soft" onClick={() => { setDeleteTarget(active); setDeleteChatOpen(true); }} aria-label="Delete chat" title="Delete chat">
-                  <Trash2 size={16} />
-                </button>
-                <button type="button" className="icon-btn" onClick={() => startCall(false)} aria-label="Audio call">
-                  <Phone size={17} />
-                </button>
-                <button type="button" className="icon-btn" onClick={() => startCall(true)} aria-label="Video call">
-                  <Video size={18} />
-                </button>
+                {threadMenuOpen && (
+                  <div className="thread-menu" role="menu">
+                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setSearchOpen(true); }}>
+                      <Search size={16} /> Search chat
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setSavedOpen(true); }}>
+                      <Bookmark size={16} /> Saved messages {savedIds.length > 0 && <small>{savedIds.length}</small>}
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setBgOpen(true); }}>
+                      <Palette size={16} /> Conversation theme
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setQuickEmojiDraft(active.quickEmoji || '❤️'); setQuickEmojiOpen(true); }}>
+                      <SmilePlus size={16} /> Quick emoji <small>{active.quickEmoji || '❤️'}</small>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setSharedMediaOpen(true); }}>
+                      <Images size={16} /> Shared media
+                    </button>
+                    {activeIsGroup ? (
+                      <button type="button" role="menuitem" onClick={openGroupInfo}>
+                        <Settings2 size={16} /> Group info & picture
+                      </button>
+                    ) : (
+                      <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); openContactNickname(); }}>
+                        <Pencil size={16} /> Contact nickname
+                      </button>
+                    )}
+                    {!activeIsGroup && (
+                      active.blocked ? (
+                        <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); void unblockPeer(activePeer?.id); }}>
+                          <Ban size={16} /> Unblock contact
+                        </button>
+                      ) : (
+                        <button type="button" role="menuitem" onClick={() => void blockPeer()}>
+                          <Ban size={16} /> Block contact
+                        </button>
+                      )
+                    )}
+                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); void startCall(false); }}>
+                      <Phone size={16} /> {activeIsGroup ? 'Group voice call' : 'Audio call'}
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); void startCall(true); }}>
+                      <Video size={16} /> {activeIsGroup ? 'Group video call' : 'Video call'}
+                    </button>
+                    {activeIsGroup && (
+                      <button type="button" role="menuitem" className="thread-menu-danger" onClick={() => void leaveGroup()}>
+                        <LogOut size={16} /> Leave group
+                      </button>
+                    )}
+                    {(!activeIsGroup || active.createdBy === user.id) && (
+                      <button type="button" role="menuitem" className="thread-menu-danger" onClick={() => { setThreadMenuOpen(false); setDeleteTarget(active); setDeleteChatOpen(true); }}>
+                        <Trash2 size={16} /> {activeIsGroup ? 'Delete group' : 'Delete chat'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </header>
 
@@ -2123,7 +2836,7 @@ export function ChatApp({ token, user, onUserChange }) {
                   const callLog = message.kind === 'call' ? message.meta?.call : null;
                   return (
                     <div key={message.id} id={`message-${message.id}`} className={`bubble-row ${mine ? 'mine' : ''}`}>
-                      {!mine && <Avatar user={activePeerDisplay} size={28} />}
+                      {!mine && <Avatar user={activeIsGroup ? (message.sender || activePeerDisplay) : activePeerDisplay} size={28} />}
                       <div className={`bubble-wrap ${mine ? 'mine' : ''}`}>
                         <div
                           className={`bubble ${mine ? 'mine' : ''} ${callLog ? 'call-bubble' : ''}`}
@@ -2140,6 +2853,7 @@ export function ChatApp({ token, user, onUserChange }) {
                           }}
                           onContextMenu={(event) => { event.preventDefault(); setActionMessage(message); }}
                         >
+                          {!mine && activeIsGroup && message.sender && <span className="bubble-sender">{message.sender.name}</span>}
                           {message.forwarded && <span className="forwarded-label"><Forward size={11} /> Forwarded</span>}
                           {message.replyTo && (
                             <button
@@ -2154,7 +2868,14 @@ export function ChatApp({ token, user, onUserChange }) {
                           {devotion && <DevotionCard devotion={devotion} mine={mine} />}
                           {contact && <ContactCard contact={contact} mine={contact.id === user.id} />}
                           {callLog && <CallLog call={callLog} mine={mine} onCall={() => startCall(callLog.type === 'video')} />}
-                          {message.file && <Attachment message={message} conversation={active} userId={user.id} onOpenMedia={setMediaViewer} />}
+                          {message.kind === 'voice' && message.file && (
+                            <button type="button" className="voice-message" onClick={() => toggleVoicePlayback(message)}>
+                              {playingVoiceId === message.id ? <Pause size={16} /> : <Play size={16} />}
+                              <span className="voice-bars" aria-hidden="true"><i /><i /><i /><i /></span>
+                              <small>{formatCallDuration(message.meta?.voice?.duration || 0)}</small>
+                            </button>
+                          )}
+                          {message.file && message.kind !== 'voice' && <Attachment message={message} conversation={active} userId={user.id} onOpenMedia={setMediaViewer} />}
                           {message.kind === 'text' && message.body && <p className="bubble-text">{message.body}</p>}
                           <span className="bubble-time">
                             {formatTime(message.createdAt)}
@@ -2192,7 +2913,7 @@ export function ChatApp({ token, user, onUserChange }) {
               )}
               {typing && (
                 <div className="typing-row">
-                  <Avatar user={activePeerDisplay} size={24} />
+                  <Avatar user={activeAvatar} size={24} />
                   <div className="typing-bubble" aria-label={typing}>
                     <i /><i /><i />
                   </div>
@@ -2236,63 +2957,93 @@ export function ChatApp({ token, user, onUserChange }) {
                 <button type="button" className="icon-btn" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><X size={14} /></button>
               </div>
             )}
-            <footer className="composer" onClick={(event) => { if (event.target === event.currentTarget) composerRef.current?.focus(); }}>
-              <button type="button" className="icon-btn composer-icon" onClick={() => setDevotionOpen(true)} aria-label="Share a devotion" title="Share a devotion">
-                <Heart size={19} />
-              </button>
-              <button type="button" className="icon-btn composer-icon" onClick={() => setContactOpen(true)} aria-label="Share your contact card" title="Share your study buddy card">
-                <UserPlus size={19} />
-              </button>
-              <button type="button" className="icon-btn composer-icon" onClick={() => beginFilePick(mediaRef)} aria-label="Add photos or videos" title="Photos & videos">
-                <ImageIcon size={19} />
-              </button>
-              <button type="button" className="icon-btn composer-icon" onClick={() => beginFilePick(fileRef)} aria-label="Attach a file" title="Attach a file">
-                <Paperclip size={19} />
-              </button>
-              <input
-                ref={mediaRef}
-                type="file"
-                accept="image/*,video/*"
-                multiple
-                hidden
-                onChange={chooseAttachments}
-                onCancel={finishFilePick}
-              />
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                hidden
-                onChange={chooseAttachments}
-                onCancel={finishFilePick}
-              />
-              <textarea
-                ref={composerRef}
-                className="composer-input"
-                rows={1}
-                value={draft}
-                onChange={(event) => onDraft(event.target.value)}
-                onFocus={(event) => {
-                  window.setTimeout(() => event.target.scrollIntoView({ block: 'nearest' }), 220);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey) {
-                    event.preventDefault();
-                    void sendMessage();
-                  }
-                }}
-                placeholder={replyTo ? "Write your reply…" : "Write something kind…"}
-                aria-label="Message"
-                inputMode="text"
-                enterKeyHint="send"
-                autoComplete="off"
-                autoCorrect="on"
-                spellCheck
-              />
-              <button type="button" className="send-btn" onClick={() => void sendMessage()} disabled={sending || (!draft.trim() && !attachments.length)} aria-label="Send">
-                {sending ? <LoaderCircle size={18} className="spin" /> : <Send size={18} />}
-              </button>
+            <footer className="composer" onClick={(event) => { if (event.target === event.currentTarget && !recording) composerRef.current?.focus(); }}>
+              {recording ? (
+                <div className="voice-recording">
+                  <span className="voice-recording-dot" />
+                  <strong>{formatCallDuration(recordSeconds)}</strong>
+                  <span className="tiny muted">Recording voice message…</span>
+                  <button type="button" className="icon-btn" onClick={cancelVoiceRecording} aria-label="Cancel voice message"><X size={17} /></button>
+                  <button type="button" className="voice-stop-btn" onClick={stopVoiceRecording} aria-label="Send voice message"><Square size={16} /> Send</button>
+                </div>
+              ) : (
+                <>
+                  <button type="button" className="icon-btn composer-icon" onClick={() => setDevotionOpen(true)} aria-label="Share a devotion" title="Share a devotion">
+                    <Heart size={19} />
+                  </button>
+                  <button type="button" className="icon-btn composer-icon" onClick={() => setContactOpen(true)} aria-label="Share your contact card" title="Share your study buddy card">
+                    <UserPlus size={19} />
+                  </button>
+                  <button type="button" className="icon-btn composer-icon" onClick={() => beginFilePick(mediaRef)} aria-label="Add photos or videos" title="Photos & videos">
+                    <ImageIcon size={19} />
+                  </button>
+                  <button type="button" className="icon-btn composer-icon" onClick={() => beginFilePick(fileRef)} aria-label="Attach a file" title="Attach a file">
+                    <Paperclip size={19} />
+                  </button>
+                  <button type="button" className="icon-btn composer-icon" onClick={() => void startVoiceRecording()} aria-label="Record a voice message" title="Voice message">
+                    <Mic size={19} />
+                  </button>
+                  <input
+                    ref={mediaRef}
+                    type="file"
+                    accept="image/*,video/*"
+                    multiple
+                    hidden
+                    onChange={chooseAttachments}
+                    onCancel={finishFilePick}
+                  />
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    multiple
+                    hidden
+                    onChange={chooseAttachments}
+                    onCancel={finishFilePick}
+                  />
+                  <textarea
+                    ref={composerRef}
+                    className="composer-input"
+                    rows={1}
+                    value={draft}
+                    onChange={(event) => onDraft(event.target.value)}
+                    onFocus={(event) => {
+                      window.setTimeout(() => event.target.scrollIntoView({ block: 'nearest' }), 220);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.shiftKey) {
+                        event.preventDefault();
+                        void sendMessage();
+                      }
+                    }}
+                    placeholder={replyTo ? "Write your reply…" : "Write something kind…"}
+                    aria-label="Message"
+                    inputMode="text"
+                    enterKeyHint="send"
+                    autoComplete="off"
+                    autoCorrect="on"
+                    spellCheck
+                  />
+                  <button
+                    type="button"
+                    className={`send-btn ${!draft.trim() && !attachments.length ? 'quick-emoji-send' : ''}`}
+                    onClick={() => {
+                      if (draft.trim() || attachments.length) void sendMessage();
+                      else void sendQuickEmoji();
+                    }}
+                    disabled={sending}
+                    aria-label={draft.trim() || attachments.length ? 'Send' : `Send ${active.quickEmoji || '❤️'}`}
+                    title={draft.trim() || attachments.length ? 'Send' : `Quick emoji: ${active.quickEmoji || '❤️'}`}
+                  >
+                    {sending
+                      ? <LoaderCircle size={18} className="spin" />
+                      : draft.trim() || attachments.length
+                        ? <Send size={18} />
+                        : <span className="quick-emoji-glyph">{active.quickEmoji || '❤️'}</span>}
+                  </button>
+                </>
+              )}
             </footer>
+            <audio ref={voiceAudioRef} hidden onEnded={() => setPlayingVoiceId('')} />
           </>
         )}
       </section>
@@ -2307,12 +3058,58 @@ export function ChatApp({ token, user, onUserChange }) {
               </div>
               <button type="button" className="icon-btn" onClick={() => setNewChat(false)}><X size={18} /></button>
             </div>
-            <div className="auth-tabs small-tabs three-tabs">
-              <button type="button" className={newChatTab === 'search' ? 'active' : ''} onClick={() => setNewChatTab('search')}><Search size={14} /> Find by email</button>
+            <div className="auth-tabs small-tabs four-tabs">
+              <button type="button" className={newChatTab === 'search' ? 'active' : ''} onClick={() => setNewChatTab('search')}><Search size={14} /> Find</button>
+              <button type="button" className={newChatTab === 'group' ? 'active' : ''} onClick={() => setNewChatTab('group')}><Users size={14} /> Group</button>
               <button type="button" className={newChatTab === 'code' ? 'active' : ''} onClick={() => setNewChatTab('code')}><Copy size={14} /> My code</button>
               <button type="button" className={newChatTab === 'qr' ? 'active' : ''} onClick={() => setNewChatTab('qr')}><QrCode size={14} /> QR code</button>
             </div>
-            {newChatTab === 'search' ? (
+            {newChatTab === 'group' ? (
+              <div className="group-create">
+                <label className="field">
+                  <span className="label">Group name</span>
+                  <input
+                    className="input"
+                    value={groupNameDraft}
+                    onChange={(event) => setGroupNameDraft(event.target.value)}
+                    placeholder="Board review squad"
+                    maxLength={60}
+                  />
+                </label>
+                <div className="group-pick-head">
+                  <span className="label">Choose study buddies</span>
+                  <small>{groupMemberIds.length} selected</small>
+                </div>
+                <div className="people-list group-people-list">
+                  {list.filter((conversation) => conversation.peer && conversation.kind !== 'group').map((conversation) => {
+                    const person = conversation.peer;
+                    const checked = groupMemberIds.includes(person.id);
+                    return (
+                      <button
+                        type="button"
+                        key={person.id}
+                        className={`person-row group-pick-row ${checked ? 'selected' : ''}`}
+                        onClick={() => toggleGroupMember(person.id)}
+                      >
+                        <Avatar user={person} size={38} />
+                        <span>
+                          <strong>{person.name}</strong>
+                          <small>{person.email}</small>
+                        </span>
+                        <span className={`group-check ${checked ? 'checked' : ''}`}>{checked ? <Check size={14} /> : <Plus size={14} />}</span>
+                      </button>
+                    );
+                  })}
+                  {list.filter((conversation) => conversation.peer && conversation.kind !== 'group').length === 0 && (
+                    <p className="tiny muted center">Add a study buddy first, then create a group with them.</p>
+                  )}
+                </div>
+                <button type="button" className="btn btn-primary btn-wide" onClick={() => void createGroup()} disabled={groupBusy || !groupMemberIds.length}>
+                  {groupBusy ? <LoaderCircle size={15} className="spin" /> : <Users size={15} />}
+                  {groupBusy ? 'Creating group…' : 'Create group'}
+                </button>
+              </div>
+            ) : newChatTab === 'search' ? (
               <>
                 <label className="search-box">
                   <Search size={16} />
@@ -2397,6 +3194,158 @@ export function ChatApp({ token, user, onUserChange }) {
           </div>
         </div>
       )}
+      {quickEmojiOpen && active && (
+        <div className="modal-scrim" onMouseDown={() => setQuickEmojiOpen(false)}>
+          <div className="modal quick-emoji-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">Shared with the conversation</span>
+                <h2>Choose a quick emoji</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setQuickEmojiOpen(false)} aria-label="Close"><X size={18} /></button>
+            </div>
+            <div className="modal-body">
+              <p className="tiny muted">Either member can change this. It appears in the send button when the message box is empty.</p>
+              <input
+                className="input custom-reaction-input"
+                value={quickEmojiDraft}
+                onChange={(event) => setQuickEmojiDraft(event.target.value)}
+                onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void saveQuickEmoji(); } }}
+                placeholder="❤️"
+                maxLength={16}
+                autoFocus
+              />
+              <div className="quick-emoji-choices">
+                {['❤️', '💙', '😂', '🙏', '🔥', '✨', '😊', '💯'].map((emoji) => (
+                  <button type="button" key={emoji} onClick={() => setQuickEmojiDraft(emoji)}>{emoji}</button>
+                ))}
+              </div>
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn btn-ghost" onClick={() => setQuickEmojiOpen(false)}>Cancel</button>
+              <button type="button" className="btn btn-primary" onClick={() => void saveQuickEmoji()}><Save size={15} /> Save for both</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {groupInfoOpen && active && activeIsGroup && (
+        <div className="modal-scrim" onMouseDown={() => setGroupInfoOpen(false)}>
+          <div className="modal group-info-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">Group conversation</span>
+                <h2>Group info</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setGroupInfoOpen(false)} aria-label="Close"><X size={18} /></button>
+            </div>
+            <div className="group-photo-editor">
+              <Avatar user={{ name: groupInfoName || activeDisplayName, avatarUrl: groupInfoPhoto, accent: 'sky' }} size={78} />
+              <div>
+                <button type="button" className="btn btn-soft btn-sm" onClick={() => groupPhotoRef.current?.click()}>
+                  <ImagePlus size={14} /> Change picture
+                </button>
+                {groupInfoPhoto && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setGroupInfoPhoto('')}>Remove</button>}
+                <input
+                  ref={groupPhotoRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(event) => void uploadGroupPhoto(event.target.files?.[0])}
+                />
+              </div>
+            </div>
+            <label className="field">
+              <span className="label">Group name</span>
+              <input className="input" value={groupInfoName} onChange={(event) => setGroupInfoName(event.target.value)} maxLength={60} />
+            </label>
+            <div className="group-member-list">
+              <span className="label"><Users size={13} /> Members ({active.members?.length || 1})</span>
+              {(active.members || []).map((member) => (
+                <div className="group-member" key={member.id}>
+                  <Avatar user={member} size={32} />
+                  <span><strong>{member.id === user.id ? 'You' : member.name}</strong><small>{member.email}</small></span>
+                  {member.id === active.createdBy && <small className="group-owner">Owner</small>}
+                </div>
+              ))}
+            </div>
+            <div className="modal-foot group-info-foot">
+              <button type="button" className="btn btn-ghost group-leave-btn" onClick={() => void leaveGroup()}><LogOut size={15} /> Leave group</button>
+              <button type="button" className="btn btn-primary" onClick={() => void saveGroupInfo()} disabled={groupInfoBusy}>
+                {groupInfoBusy ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />} Save changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {sharedMediaOpen && active && (
+        <div className="modal-scrim" onMouseDown={() => setSharedMediaOpen(false)}>
+          <div className="modal shared-media-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">Everything shared here</span>
+                <h2>Shared media</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setSharedMediaOpen(false)} aria-label="Close"><X size={18} /></button>
+            </div>
+            <div className="shared-media-grid">
+              {sharedMedia.length === 0 && <p className="tiny muted center">No photos or files have been shared in this conversation yet.</p>}
+              {sharedMedia.map((message) => {
+                const image = String(message.file?.mime || '').startsWith('image/');
+                const video = String(message.file?.mime || '').startsWith('video/');
+                return (
+                  <button
+                    type="button"
+                    key={message.id}
+                    className="shared-media-item"
+                    onClick={() => {
+                      if (image || video) {
+                        setMediaViewer({ src: message.file.url || fileUrl(message.file), name: message.file.name, type: video ? 'video' : 'image' });
+                      } else {
+                        void downloadAttachmentFile(message.file.url || fileUrl(message.file), message.file.name);
+                      }
+                    }}
+                  >
+                    {image ? <img src={message.file.url || fileUrl(message.file)} alt={message.file.name} /> : <FileText size={24} />}
+                    <span className="ellipsis">{message.file?.name}</span>
+                    <small>{message.sender?.name || 'Someone'}</small>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {blockedOpen && (
+        <div className="modal-scrim" onMouseDown={() => setBlockedOpen(false)}>
+          <div className="modal blocked-modal" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">Privacy</span>
+                <h2>Blocked contacts</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setBlockedOpen(false)} aria-label="Close"><X size={18} /></button>
+            </div>
+            <div className="blocked-list">
+              {blockedIds.length === 0 && <p className="tiny muted center">You have not blocked anyone.</p>}
+              {blockedIds.map((id) => {
+                const conversation = conversations.find((item) => item.peer?.id === id);
+                const person = conversation?.peer || { id, name: 'Blocked contact', email: '' };
+                return (
+                  <div className="blocked-row" key={id}>
+                    <Avatar user={person} size={34} />
+                    <span><strong>{person.name}</strong><small>{person.email}</small></span>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => void unblockPeer(id)}>Unblock</button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {customReactionOpen && actionMessage && (
         <div className="modal-scrim" onMouseDown={() => setCustomReactionOpen(false)}>
           <div className="modal custom-reaction-modal" onMouseDown={(event) => event.stopPropagation()}>
@@ -2718,6 +3667,53 @@ class StoryErrorBoundary extends Component {
   }
 }
 
+function GroupCallStage({ call, cameraOff, localVideoRef }) {
+  const remoteEntries = Object.entries(call.remoteStreams || {});
+  const members = call.members || [];
+  return (
+    <div className={`group-call-stage ${call.video ? 'video' : 'audio'}`}>
+      <div className="group-call-tile local">
+        {call.video && call.localVideo && !cameraOff ? (
+          <video ref={localVideoRef} autoPlay playsInline muted className="group-call-video mirrored" />
+        ) : (
+          <div className="group-call-avatar">{(call.peer?.name || 'You').slice(0, 1).toUpperCase()}</div>
+        )}
+        <span className="group-call-name">You</span>
+      </div>
+      {remoteEntries.map(([id, stream]) => {
+        const member = members.find((person) => person.id === id);
+        return <RemoteCallTile key={id} stream={stream} name={member?.name || 'Study buddy'} video={call.video} />;
+      })}
+      {remoteEntries.length === 0 && (
+        <div className="group-call-waiting">
+          <LoaderCircle size={22} className="spin" />
+          <span>Waiting for the group…</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RemoteCallTile({ stream, name, video }) {
+  const videoRef = useRef(null);
+  const audioRef = useRef(null);
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.srcObject = stream;
+    if (audioRef.current) audioRef.current.srcObject = stream;
+  }, [stream]);
+  return (
+    <div className="group-call-tile">
+      {video ? (
+        <video ref={videoRef} autoPlay playsInline muted className="group-call-video" />
+      ) : (
+        <div className="group-call-avatar">{name.slice(0, 1).toUpperCase()}</div>
+      )}
+      <audio ref={audioRef} autoPlay playsInline />
+      <span className="group-call-name">{name}</span>
+    </div>
+  );
+}
+
 function CallLog({ call, mine, onCall }) {
   const video = call.type === 'video';
   const completed = call.status === 'completed';
@@ -2881,7 +3877,7 @@ function Attachment({ message, conversation, userId, onOpenMedia }) {
   );
 }
 
-function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, remoteVideoRef, localVideoRef }) {
+function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, onScreenShare, screenSharing, remoteVideoRef, localVideoRef }) {
   const incoming = call.status === 'incoming';
   const video = call.video;
   const localVideo = call.localVideo ?? video;
@@ -2950,9 +3946,11 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
 
   return (
     <div className="call-scrim">
-      <div className={`call-card ${video ? 'video-call' : ''} call-${call.status}`}>
+      <div className={`call-card ${video ? 'video-call' : ''} ${call.group ? 'group-call' : ''} call-${call.status}`}>
         <audio ref={remoteAudioRef} className="call-remote-audio" autoPlay playsInline />
-        {video && (
+        {call.group ? (
+          <GroupCallStage call={call} cameraOff={cameraOff} localVideoRef={localVideoRef} />
+        ) : video && (
           <>
             <video ref={remoteVideoRef} className="call-remote" autoPlay playsInline muted disablePictureInPicture />
             {localVideo ? (
@@ -3040,6 +4038,7 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
             <>
               <button type="button" className={`call-btn ${muted ? 'off' : ''}`} onClick={onMute} aria-label="Mute">{muted ? <MicOff size={21} /> : <Mic size={21} />}</button>
               {video && <button type="button" className={`call-btn ${cameraOff ? 'off' : ''}`} onClick={onCamera} aria-label="Camera">{cameraOff ? <VideoOff size={21} /> : <Video size={21} />}</button>}
+              {video && <button type="button" className={`call-btn ${screenSharing ? 'off' : ''}`} onClick={onScreenShare} aria-label="Share screen">{screenSharing ? <MonitorOff size={21} /> : <Monitor size={21} />}</button>}
               <button type="button" className="call-btn" onClick={onMinimize} aria-label="Minimize call"><Minimize2 size={21} /></button>
               <button type="button" className="call-btn end" onClick={onEnd} aria-label="End call"><PhoneOff size={22} /></button>
             </>

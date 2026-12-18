@@ -237,17 +237,22 @@ async function conversationSummaries(client, onlyId = '') {
   const me = await uidOrThrow();
   let query = client
     .from('conversations')
-    .select('id, created_at, updated_at, theme, conversation_members(user_id, last_read_at)')
+    .select('id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at)')
     .order('updated_at', { ascending: false });
   if (onlyId) query = query.eq('id', onlyId);
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   const memberIds = [...new Set((data || []).flatMap((row) => (row.conversation_members || []).map((m) => m.user_id)))];
   const profiles = await profilesByIds(client, memberIds);
+  const { data: myBlocks } = await client.from('blocked_users').select('blocked_id').eq('blocker_id', me);
+  const { data: theirBlocks } = await client.from('blocked_users').select('blocker_id').eq('blocked_id', me);
+  const blockedByMe = new Set((myBlocks || []).map((row) => row.blocked_id));
+  const blockedMe = new Set((theirBlocks || []).map((row) => row.blocker_id));
   const result = [];
   for (const row of data || []) {
     const members = row.conversation_members || [];
-    const peerMember = members.find((member) => member.user_id !== me) || members[0] || null;
+    const isGroup = row.kind === 'group' || members.length > 2;
+    const peerMember = !isGroup ? members.find((member) => member.user_id !== me) || members[0] || null : null;
     const { data: lastRows, error: lastError } = await client
       .from('messages')
       .select('*')
@@ -258,8 +263,19 @@ async function conversationSummaries(client, onlyId = '') {
     const last = lastRows?.[0] ? (await hydrateMessages(client, [lastRows[0]]))[0] : null;
     result.push({
       id: row.id,
+      kind: isGroup ? 'group' : 'direct',
+      name: row.name || '',
+      photo: row.photo || '',
+      quickEmoji: row.quick_emoji || '❤️',
+      createdBy: row.created_by || null,
       updatedAt: row.updated_at,
       peer: peerMember ? profile(profiles.get(peerMember.user_id)) : null,
+      members: members.map((member) => ({
+        ...profile(profiles.get(member.user_id)),
+        lastReadAt: member.last_read_at || null,
+      })).filter((member) => member.id),
+      blocked: peerMember ? blockedByMe.has(peerMember.user_id) : false,
+      blockedMe: peerMember ? blockedMe.has(peerMember.user_id) : false,
       theme: row.theme || null,
       lastMessage: last,
     });
@@ -400,6 +416,20 @@ async function apiStories(method, id, form) {
 async function apiConversations(method, body) {
   const client = await clientOrThrow();
   if (method === 'GET') return { conversations: await conversationSummaries(client) };
+  const groupMembers = Array.isArray(body?.memberIds)
+    ? [...new Set(body.memberIds.map((id) => String(id || '')).filter(Boolean))]
+    : [];
+  if (body?.kind === 'group' || groupMembers.length) {
+    const { data, error } = await client.rpc('create_group_conversation', {
+      group_name: String(body?.name || '').trim().slice(0, 60) || 'Study group',
+      member_ids: groupMembers,
+    });
+    if (error) throw new Error(error.message);
+    const createdId = Array.isArray(data) ? data[0] : data;
+    if (!createdId) fail('Could not create that group.');
+    const conversations = await conversationSummaries(client, createdId);
+    return { conversation: conversations[0] || null };
+  }
   let peerId = String(body?.peerId || '');
   const code = normalizeCode(body?.code);
   if (!peerId && code) {
@@ -415,6 +445,70 @@ async function apiConversations(method, body) {
   if (!createdId) fail('Could not open that chat.');
   const conversations = await conversationSummaries(client, createdId);
   return { conversation: conversations[0] || null };
+}
+
+async function apiConversationUpdate(id, body) {
+  const client = await clientOrThrow();
+  const patch = {};
+  if (Object.prototype.hasOwnProperty.call(body || {}, 'name')) {
+    const name = String(body.name || '').trim().replace(/\s+/g, ' ');
+    if (!name) fail('Give the group a name.');
+    if (name.length > 60) fail('Keep the group name to 60 characters or fewer.');
+    patch.name = name;
+  }
+  if (Object.prototype.hasOwnProperty.call(body || {}, 'photo')) {
+    const photo = String(body.photo || '');
+    if (photo && !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(photo)) {
+      fail('That group photo could not be saved.');
+    }
+    if (photo.length > 3_500_000) fail('That group photo is too large.', 413);
+    patch.photo = photo;
+  }
+  if (Object.prototype.hasOwnProperty.call(body || {}, 'quickEmoji')) {
+    const emoji = String(body.quickEmoji || '').trim().slice(0, 16);
+    if (!emoji) fail('Choose a quick emoji.');
+    patch.quick_emoji = emoji;
+  }
+  if (!Object.keys(patch).length) fail('Nothing to update.');
+  const { error } = await client.from('conversations').update(patch).eq('id', id);
+  if (error) throw new Error(error.message);
+  const conversations = await conversationSummaries(client, id);
+  if (!conversations[0]) fail('That conversation was not found.', 404);
+  return { conversation: conversations[0] };
+}
+
+async function apiConversationLeave(id) {
+  const client = await clientOrThrow();
+  const { error } = await client.rpc('leave_conversation', { cid: id });
+  if (error) throw new Error(error.message);
+  return { ok: true };
+}
+
+async function apiBlocks(method, userId) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  if (method === 'GET') {
+    const { data, error } = await client.from('blocked_users').select('blocked_id').eq('blocker_id', me);
+    if (error) throw new Error(error.message);
+    const ids = (data || []).map((row) => row.blocked_id);
+    const profiles = await profilesByIds(client, ids);
+    return {
+      blockedIds: ids,
+      blocked: ids.map((id) => profile(profiles.get(id))).filter(Boolean),
+    };
+  }
+  if (!userId) fail('Choose a person to block.');
+  if (method === 'POST') {
+    const { error } = await client.from('blocked_users').insert({ blocker_id: me, blocked_id: userId });
+    if (error && !/duplicate key/i.test(error.message)) throw new Error(error.message);
+    return { ok: true };
+  }
+  if (method === 'DELETE') {
+    const { error } = await client.from('blocked_users').delete().eq('blocker_id', me).eq('blocked_id', userId);
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  }
+  fail('Unknown block action.');
 }
 
 async function apiConversationTheme(id, body) {
@@ -435,6 +529,23 @@ async function apiConversationTheme(id, body) {
   return { theme };
 }
 
+async function assertCanMessage(client, conversationId, me) {
+  const { data: members, error } = await client
+    .from('conversation_members')
+    .select('user_id')
+    .eq('conversation_id', conversationId);
+  if (error) throw new Error(error.message);
+  const others = (members || []).map((row) => row.user_id).filter((id) => id && id !== me);
+  if (others.length !== 1) return;
+  const [{ data: mine }, { data: theirs }] = await Promise.all([
+    client.from('blocked_users').select('blocked_id').eq('blocker_id', me).in('blocked_id', others),
+    client.from('blocked_users').select('blocker_id').eq('blocked_id', me).in('blocker_id', others),
+  ]);
+  if ((mine || []).length || (theirs || []).length) {
+    fail('You cannot message this person while one of you has blocked the other.');
+  }
+}
+
 async function apiMessages(method, conversationId, form) {
   const client = await clientOrThrow();
   const me = await uidOrThrow();
@@ -449,8 +560,9 @@ async function apiMessages(method, conversationId, form) {
     if (error) throw new Error(error.message);
     return { messages: await hydrateMessages(client, (data || []).slice().reverse()) };
   }
+  await assertCanMessage(client, conversationId, me);
   const body = String(form.get('body') || '').slice(0, 20000);
-  const kind = ['text', 'devotion', 'contact', 'encrypted', 'call'].includes(String(form.get('kind') || ''))
+  const kind = ['text', 'devotion', 'contact', 'encrypted', 'call', 'voice'].includes(String(form.get('kind') || ''))
     ? String(form.get('kind'))
     : 'text';
   const replyToId = String(form.get('replyToId') || '') || null;
@@ -648,11 +760,17 @@ export async function supabaseApi(path, options = {}) {
   match = pathname.match(/^\/api\/stories\/([^/]+)$/);
   if (match && method === 'DELETE') return apiStories('DELETE', match[1]);
   if (pathname === '/api/conversations') return apiConversations(method, body);
+  if (pathname === '/api/blocks') return apiBlocks(method, '');
+  match = pathname.match(/^\/api\/blocks\/([^/]+)$/);
+  if (match) return apiBlocks(method, match[1]);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/theme$/);
   if (match && method === 'PUT') return apiConversationTheme(match[1], body);
+  match = pathname.match(/^\/api\/conversations\/([^/]+)\/leave$/);
+  if (match && method === 'POST') return apiConversationLeave(match[1]);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/messages$/);
   if (match) return apiMessages(method, match[1], form || new FormData());
   match = pathname.match(/^\/api\/conversations\/([^/]+)$/);
+  if (match && method === 'PATCH') return apiConversationUpdate(match[1], body);
   if (match && method === 'DELETE') {
     const client = await clientOrThrow();
     const me = await uidOrThrow();

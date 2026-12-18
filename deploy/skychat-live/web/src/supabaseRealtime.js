@@ -42,7 +42,7 @@ export function connectRealtime({ token = '', user = null } = {}) {
     const channel = client.channel(topicFor(conversationId), {
       config: { private: true, broadcast: { self: false } },
     });
-    for (const event of ['typing', 'call:offer', 'call:answer', 'call:ice', 'call:end']) {
+    for (const event of ['typing', 'call:offer', 'call:answer', 'call:ice', 'call:end', 'call:joined']) {
       channel.on('broadcast', { event }, ({ payload }) => emit(event, payload));
     }
     channel.subscribe();

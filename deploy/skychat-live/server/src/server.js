@@ -1822,11 +1822,14 @@ io.on('connection', (socket) => {
   const relayCall = (event) => (payload) => {
     const conversationId = String(payload?.conversationId || '');
     if (!isMember(conversationId, socket.user.id)) return;
-    const peer = db
-      .prepare('SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id <> ? LIMIT 1')
-      .get(conversationId, socket.user.id);
-    if (!peer) return;
-    io.to(`user:${peer.user_id}`).emit(event, { ...payload, conversationId, from: socket.user });
+    const target = String(payload?.to || '');
+    const peers = db
+      .prepare('SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id <> ?')
+      .all(conversationId, socket.user.id);
+    for (const peer of peers) {
+      if (target && peer.user_id !== target) continue;
+      io.to(`user:${peer.user_id}`).emit(event, { ...payload, conversationId, from: socket.user });
+    }
   };
 
   const finishCall = (conversationId, endedBy, payload = {}) => {
@@ -1915,6 +1918,7 @@ io.on('connection', (socket) => {
     relayCall('call:answer')(payload);
   });
   socket.on('call:ice', relayCall('call:ice'));
+  socket.on('call:joined', relayCall('call:joined'));
   socket.on('call:end', (payload = {}) => {
     const conversationId = String(payload.conversationId || '');
     if (!isMember(conversationId, socket.user.id)) return;

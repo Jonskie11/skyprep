@@ -1,4 +1,4 @@
-const CACHE = 'skychat-shell-v14';
+const CACHE = 'skychat-shell-v15';
 
 async function precache() {
   const cache = await caches.open(CACHE);

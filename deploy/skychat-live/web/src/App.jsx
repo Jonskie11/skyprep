@@ -4,6 +4,7 @@ import { Cloud, LoaderCircle } from 'lucide-react';
 import { api, getRefreshToken, getToken, setRefreshToken, setToken } from './api.js';
 import { Auth } from './components/Auth.jsx';
 import { ChatApp } from './components/ChatApp.jsx';
+import { applyAppTheme, readAppTheme } from './themes.js';
 
 const USER_CACHE = 'skychat.cache.user';
 
@@ -49,9 +50,15 @@ const AUTH_CALLBACK = AUTH_PARAMS.has('code')
 const SKYPREP_SESSION = typeof window !== 'undefined' ? readSkyPrepSession() : null;
 
 function applyTheme(theme, accent, background) {
-  const next = theme === 'dark' ? 'dark' : 'light';
-  document.documentElement.dataset.theme = next;
-  document.documentElement.style.colorScheme = next;
+  const saved = readAppTheme();
+  if (saved !== 'system') {
+    applyAppTheme(saved);
+  } else {
+    const next = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    document.documentElement.dataset.skin = 'sky';
+    document.documentElement.style.colorScheme = next;
+  }
   document.documentElement.dataset.accent = accent || 'sky';
   document.documentElement.dataset.background = background || 'clouds';
 }

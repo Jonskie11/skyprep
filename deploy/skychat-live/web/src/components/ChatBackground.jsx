@@ -8,6 +8,9 @@ export const BACKGROUND_PRESETS = [
   { id: 'rose', label: 'Rose paper', group: 'Light', tone: 'light', css: 'linear-gradient(160deg, #fff7fb, #ffe9f3 55%, #fffafc)' },
   { id: 'lavender', label: 'Lavender', group: 'Light', tone: 'light', css: 'linear-gradient(160deg, #f7f4ff, #eae2ff 55%, #fbfaff)' },
   { id: 'sand', label: 'Warm sand', group: 'Light', tone: 'light', css: 'linear-gradient(160deg, #fffaf0, #f8edd8 55%, #fffdf8)' },
+  { id: 'love', label: 'Love letters', group: 'Love', tone: 'light', animated: true, interactive: true, css: 'radial-gradient(circle at var(--bg-x, 22%) var(--bg-y, 22%), rgba(251,113,133,.45), transparent 34%), radial-gradient(circle at 82% 78%, rgba(244,114,182,.34), transparent 38%), linear-gradient(145deg, #fff7fa, #ffe4ef 52%, #fff0f6)' },
+  { id: 'gray', label: 'Soft graphite', group: 'Black & gray', tone: 'light', animated: true, interactive: true, css: 'radial-gradient(circle at var(--bg-x, 26%) var(--bg-y, 18%), rgba(148,163,184,.32), transparent 34%), radial-gradient(circle at 78% 82%, rgba(203,213,225,.38), transparent 40%), linear-gradient(150deg, #f7f8fa, #e7eaee 55%, #fbfcfd)' },
+  { id: 'black', label: 'Black velvet', group: 'Black & gray', tone: 'dark', animated: true, interactive: true, css: 'radial-gradient(circle at var(--bg-x, 24%) var(--bg-y, 20%), rgba(148,163,184,.24), transparent 34%), radial-gradient(circle at 78% 80%, rgba(71,85,105,.3), transparent 42%), linear-gradient(150deg, #050506, #121317 55%, #020203)' },
   { id: 'night', label: 'Night sky', group: 'Dark', tone: 'dark', css: 'linear-gradient(160deg, #0b2e44, #123f5c 55%, #082239)' },
   { id: 'midnight', label: 'Midnight ink', group: 'Dark', tone: 'dark', css: 'linear-gradient(160deg, #050d17, #0a1e30 55%, #03080f)' },
   { id: 'deep-sea', label: 'Deep sea', group: 'Dark', tone: 'dark', css: 'linear-gradient(160deg, #041c2b, #0a3a4f 55%, #031420)' },
@@ -31,7 +34,7 @@ function readAsDataUrl(file) {
   });
 }
 
-async function preparePhoto(file) {
+export async function preparePhoto(file) {
   const raw = await readAsDataUrl(file);
   const image = new Image();
   image.src = raw;
@@ -87,7 +90,7 @@ export function ChatBackground({ conversation, value, onSave, onClose }) {
   };
 
   const activePreset = BACKGROUND_PRESETS.find((item) => item.id === preset);
-  const groups = ['Light', 'Dark', 'Neon', 'Interactive'];
+  const groups = ['Light', 'Love', 'Dark', 'Black & gray', 'Neon', 'Interactive'];
 
   return (
     <div className="modal-scrim" onMouseDown={onClose}>
