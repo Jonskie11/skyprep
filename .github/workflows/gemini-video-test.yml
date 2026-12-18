@@ -1,4 +1,4 @@
-name: Gemini video model check
+name: Gemini video exact payload
 
 on:
   push:
@@ -8,9 +8,9 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 6
     steps:
-      - name: Probe video-capable models
+      - name: Exact proxy payload without thinking
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -22,28 +22,31 @@ jobs:
               "parts": [
                 {"fileData": {"fileUri": "https://www.youtube.com/watch?v=MVfmFbrt_7o"},
                  "videoMetadata": {"fps": 0.1}},
-                {"text": "Watch this YouTube review video and list the five main topics in one sentence each."}
+                {"text": "Watch this YouTube review video and produce detailed study notes from the spoken content. Return only the notes."}
               ]
             }],
             "generationConfig": {
               "temperature": 0.1,
-              "maxOutputTokens": 1024,
+              "maxOutputTokens": 6144,
               "mediaResolution": "MEDIA_RESOLUTION_LOW"
             }
           }
           open('/tmp/body.json','w').write(json.dumps(body))
-          for model in ['gemini-3.5-flash-lite','gemini-2.5-flash','gemini-2.5-flash-lite','gemini-3.5-flash','gemini-3.7-flash','gemini-flash-latest']:
-              out=f'/tmp/{model}.json'
+          for attempt in range(2):
               r = subprocess.run([
                   "curl", "-sS", "-L", "--max-time", "70",
                   "-X", "POST",
-                  f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={os.environ['GEMINI_API_KEY']}",
+                  f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={os.environ['GEMINI_API_KEY']}",
                   "-H", "Content-Type: application/json",
                   "--data-binary", "@/tmp/body.json",
-                  "-o", out, "-w", "%{http_code} %{time_total} %{size_download}",
+                  "-o", "/tmp/out.json", "-w", "%{http_code} %{time_total} %{size_download}",
               ], capture_output=True, text=True)
-              data=json.load(open(out))
+              raw=open('/tmp/out.json', encoding='utf-8', errors='replace').read()
+              try:
+                  data=json.loads(raw)
+              except Exception:
+                  data={}
               text=''.join(p.get('text','') for c in data.get('candidates',[]) for p in c.get('content',{}).get('parts',[]))
               err=data.get('error',{}).get('message','')
-              print(model, r.stdout.strip(), 'text=', len(text), 'err=', err[:120])
+              print('attempt', attempt, r.stdout.strip(), 'text=', len(text), 'err=', err[:160])
           PY
