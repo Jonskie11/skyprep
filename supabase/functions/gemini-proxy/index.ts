@@ -260,7 +260,10 @@ async function availableModels(apiKey: string): Promise<string[]> {
 }
 
 async function generate(model: string, apiKey: string, body: ProxyBody, useThinking: boolean) {
-  const maxOutputTokens = Math.min(Math.max(Number(body.maxOutputTokens) || 2048, 512), 32768);
+  const maxOutputTokens = Math.min(
+    Math.max(Number(body.maxOutputTokens) || 2048, 512),
+    body.videoUrl && !body.json ? 1024 : 32768
+  );
   const generationConfig: Record<string, unknown> = {
     temperature: typeof body.temperature === 'number' ? body.temperature : 0.6,
     maxOutputTokens,
@@ -301,12 +304,7 @@ async function callGemini(
   const discoveredFlash = discovered.filter((name) => /flash/i.test(name)).slice(0, 4);
   const fastVideoModel = /flash-lite/i.test(selected) ? selected : VIDEO_MODELS[0];
   const candidates = body.videoUrl
-    ? [
-        fastVideoModel,
-        fastVideoModel,
-        fastVideoModel,
-        ...VIDEO_MODELS.filter((name) => name !== fastVideoModel),
-      ].slice(0, 7)
+    ? Array<string>(5).fill(fastVideoModel)
     : [
         ...new Set([
           selectedAvailable ? selected : '',
@@ -318,7 +316,7 @@ async function callGemini(
   const attempts: string[] = [];
   // Search grounding is slow. Leave room to retry the same model without search before the function deadline.
   const requestBody = body.videoUrl
-    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 30_000, 30_000) }
+    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 25_000, 25_000) }
     : body.webSearch
       ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 165_000, 75_000) }
       : body;
@@ -335,7 +333,8 @@ async function callGemini(
     }
   };
 
-  for (const model of candidates) {
+  for (const [index, model] of candidates.entries()) {
+    if (body.videoUrl && index > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
     const remaining = body.videoUrl ? deadline - Date.now() : Number.POSITIVE_INFINITY;
     if (remaining < 15_000) break;
     const requestForModel = body.videoUrl
@@ -414,7 +413,10 @@ async function callGemini(
     lastError = `Gemini ${model} returned no text.`;
     attempts.push(`${model}: no text`);
   }
-  const error = new Error(lastError) as Error & { attempts?: string[] };
+  const busy = body.videoUrl && attempts.length > 0 && attempts.every((entry) => /HTTP 503/.test(entry));
+  const error = new Error(
+    busy ? 'Gemini is busy right now. Tap Review video again in a moment.' : lastError
+  ) as Error & { attempts?: string[] };
   error.attempts = attempts;
   throw error;
 }
