@@ -202,3 +202,9 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - Chat opens pinned to the newest message. Incoming messages only auto-scroll when you are within 72px of the bottom or when you sent them; otherwise the `.new-message-pill` shows the unread count and leaves the reading position alone. Tapping it, or scrolling back down, clears the pill.
 - `profiles.last_seen_at` is updated by `POST /api/presence` every 45 seconds. The client treats a buddy as active when seen within two minutes and refreshes conversations every minute so green presence dots stay current.
 - The `skyblue` app theme lives in `deploy/skychat-live/web/src/themes.js` and its palette is under `:root[data-skin="skyblue"]` in `src/styles.css`. Typing sounds respect the message-sound toggle and only play while the tab is visible.
+
+### Cloudflare TURN for SkyChat calls (2026-12-18)
+
+- SkyChat calls use short-lived Cloudflare TURN credentials from the `skyprep-turn` Worker at `https://skyprep-turn.skyprep-turn.workers.dev/turn-credentials`. The Worker verifies the Supabase access token before calling Cloudflare's `rtc.live.cloudflare.com` credential endpoint.
+- The web build reads `VITE_TURN_API`; `warmTurnServers()` in `deploy/skychat-live/web/src/components/ChatApp.jsx` fetches and caches `iceServers` for 12 hours. Metered TURN variables are no longer used.
+- Worker source lives in `deploy/skychat-live/worker/`. Set `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` as Worker secrets; never commit the TURN secret.

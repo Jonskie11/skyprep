@@ -70,7 +70,7 @@ import {
 } from 'lucide-react';
 import { api, fileUrl, formatBytes, formatTime, setToken } from '../api.js';
 import { connectRealtime } from '../supabaseRealtime.js';
-import { clearSupabaseSession } from '../supabase.js';
+import { clearSupabaseSession, getAccessToken } from '../supabase.js';
 import { Avatar } from './Avatar.jsx';
 import { StoriesRail, StoryComposer, StoryReplyCard, StoryViewer, storyIsLive } from './Stories.jsx';
 import { decryptConversation, decryptFile, decryptMessage } from '../e2e.js';
@@ -103,6 +103,7 @@ const TURN_API = import.meta.env.VITE_TURN_API || '';
 const TURN_FALLBACK = [];
 let dynamicTurnServers = [];
 let dynamicTurnPromise = null;
+let dynamicTurnFetchedAt = 0;
 const COMPOSER_EMOJIS = ['😊', '❤️', '🙏', '👍', '🎉', '😍', '😂', '🥹', '✨', '💙', '📚', '✅', '🔥', '😭', '🤍', '🌻', '☀️', '🕊️', '💪', '🙌', '😅', '🤗', '🌟', '💐'];
 const STUN_FALLBACK = [
   'stun:stun.l.google.com:19302',
@@ -151,21 +152,41 @@ function turnUrls() {
   return configured.length ? configured : TURN_FALLBACK;
 }
 
+function turnServerList(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.iceServers)) return data.iceServers;
+  return [];
+}
+
 function warmTurnServers() {
-  if (!TURN_API || dynamicTurnPromise) return dynamicTurnPromise || Promise.resolve();
-  dynamicTurnPromise = fetch(TURN_API)
-    .then((response) => (response.ok ? response.json() : []))
-    .then((list) => {
-      dynamicTurnServers = (Array.isArray(list) ? list : [])
+  if (!TURN_API) return Promise.resolve();
+  if (dynamicTurnPromise && Date.now() - dynamicTurnFetchedAt < 12 * 60 * 60 * 1000) {
+    return dynamicTurnPromise;
+  }
+  dynamicTurnPromise = getAccessToken()
+    .catch(() => '')
+    .then((token) => fetch(TURN_API, {
+      cache: 'no-store',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }))
+    .then((response) => {
+      if (!response.ok) throw new Error(`TURN credentials failed: ${response.status}`);
+      return response.json();
+    })
+    .then((data) => {
+      dynamicTurnServers = turnServerList(data)
         .map((server) => {
           const urls = (Array.isArray(server?.urls) ? server.urls : [server?.urls])
             .filter((url) => /^turns?:/i.test(String(url || '')));
           return urls.length ? { urls, username: server.username, credential: server.credential } : null;
         })
         .filter(Boolean);
+      dynamicTurnFetchedAt = Date.now();
     })
     .catch(() => {
       dynamicTurnServers = [];
+      dynamicTurnPromise = null;
+      dynamicTurnFetchedAt = 0;
     });
   return dynamicTurnPromise;
 }
@@ -2553,6 +2574,7 @@ export function ChatApp({ token, user, onUserChange }) {
   };
 
   const makePeer = (conversationId) => {
+    void warmTurnServers();
     const pc = new RTCPeerConnection(rtcConfiguration());
     pc.onicecandidate = (event) => {
       if (event.candidate && socketRef.current) {
@@ -2594,6 +2616,7 @@ export function ChatApp({ token, user, onUserChange }) {
   };
 
   const makeGroupPeer = (conversationId, remoteId) => {
+    void warmTurnServers();
     const pc = new RTCPeerConnection(rtcConfiguration());
     pc.onicecandidate = (event) => {
       if (event.candidate && socketRef.current) {
