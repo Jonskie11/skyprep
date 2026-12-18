@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 12000",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/render-downloads.mjs && tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 12000",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -14,7 +14,8 @@
     "desktop:dev": "electron desktop/main.cjs",
     "desktop:pack:x86": "npm run build:supabase && electron-packager . SkyPrep --platform=win32 --arch=ia32 --out=release --overwrite --asar --icon=build/icon.ico --app-version=1.14.0 --electron-version=43.9.2 --ignore=\"^/(src|public|release|node_modules|android|messenger|\\.git|\\.agent_tmp|\\.env.*|\\.env|\\.secrets|\\.gitignore|VOICE-SKILL\\.md|build|AGENTS\\.md|package-lock\\.json|vite\\.config\\.ts|vitest\\.config\\.ts|capacitor\\.config\\.ts|index\\.html|tsconfig.*|.*\\.test\\.ts)$\"",
     "desktop:pack": "npm run build:supabase && electron-packager . SkyPrep --platform=win32 --arch=x64 --out=release --electron-version=43.9.2 --overwrite --asar --icon=build/icon.ico --app-version=1.14.0 --ignore=\"^/(src|public|release|node_modules|android|messenger|\\.git|\\.agent_tmp|\\.env.*|\\.env|\\.secrets|\\.gitignore|VOICE-SKILL\\.md|build|AGENTS\\.md|capacitor\\.config\\.ts|vitest\\.config\\.ts|index\\.html|package-lock\\.json|vite\\.config\\.ts|tsconfig.*|.*\\.test\\.ts)$\"",
-    "build:supabase": "node scripts/build-supabase-static.mjs"
+    "build:supabase": "node scripts/build-supabase-static.mjs",
+    "release:sync": "node scripts/render-downloads.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.1.1",

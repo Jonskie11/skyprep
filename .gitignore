@@ -22,3 +22,6 @@ deploy/**/node_modules/
 
 # Deno cache
 deno.lock
+
+# SkyChat runtime data and secrets
+messenger/server/data/

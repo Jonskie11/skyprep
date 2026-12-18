@@ -1,0 +1,14 @@
+{
+  "version": "1.16.4",
+  "tag": "v1.16.4",
+  "build": "20261218f",
+  "apk": "SkyPrep-20261218f.apk",
+  "web": "SkyPrep-Web-20261218f.zip",
+  "apkSize": "86 MB",
+  "webSize": "75 MB",
+  "desktopVersion": "1.14.1",
+  "desktopWin64": "SkyPrep-Desktop-win64-20261216c.zip",
+  "desktopWin32": "SkyPrep-Desktop-win32-20261216c.zip",
+  "desktopWin64Size": "319.4 MB",
+  "desktopWin32Size": "299.7 MB"
+}

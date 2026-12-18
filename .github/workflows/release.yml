@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/release.yml
+      - release.json
       - downloads/SkyPrep-*.apk
       - downloads/SkyPrep-Web-*.zip
   workflow_dispatch:
@@ -18,30 +19,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Read release manifest
+        id: release
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const release = JSON.parse(fs.readFileSync('release.json', 'utf8'));
+          for (const key of ['version', 'tag', 'build', 'apk', 'web']) {
+            if (!release[key]) throw new Error(`release.json is missing ${key}`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${release[key]}\n`);
+          }
+          NODE
+
       - name: Verify release assets
         run: |
           set -euo pipefail
-          ls -lh downloads/SkyPrep-20261218e.apk
-          ls -lh downloads/SkyPrep-Web-20261218e.zip
+          ls -lh "downloads/${{ steps.release.outputs.apk }}"
+          ls -lh "downloads/${{ steps.release.outputs.web }}"
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.16.3
-          name: SkyPrep v1.16.3
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: SkyPrep ${{ steps.release.outputs.version }}
           body: |
-            SkyPrep v1.16.3 improves cloud study sources and AI question generation.
+            SkyPrep v${{ steps.release.outputs.version }} fixes timed exam answer tracking and question text clipping in flashcards.
 
-            - Google Drive now connects through Supabase OAuth with the `drive.file` scope, so study files can be imported directly.
-            - Library now supports custom TOS and exam coverage for subjects outside the built-in board blueprint.
-            - AI question generation now retries without Google Search when the online-search quota is exhausted, then falls back through additional models before using the local subject generator.
-            - Online board search now uses smaller search batches and falls back to fresh AI-written questions if a search request times out, instead of showing a video-analysis timeout error.
-            - The AI proxy now retries a timed-out search without Google Search and returns usable questions even to older installed app versions.
-            - The daily devotional now includes who God is, the gospel, a personal reflection, prayer, a faith step, and study as worship — not just exam encouragement.
-            - The SkyPrep AI proxy and text-to-speech function were redeployed with the same fallback behavior.
+            - Timed exam answers are saved as they are chosen and restored before the countdown starts.
+            - Automatic submission uses the latest answers, so results reflect what was actually selected.
+            - Long flashcard questions and explanations wrap instead of clipping.
+            - SkyChat can be installed to a phone home screen again.
+            - The release workflow reads version and file names from `release.json`.
 
             The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
           files: |
-            downloads/SkyPrep-20261218e.apk
-            downloads/SkyPrep-Web-20261218e.zip
+            downloads/${{ steps.release.outputs.apk }}
+            downloads/${{ steps.release.outputs.web }}
           fail_on_unmatched_files: true
