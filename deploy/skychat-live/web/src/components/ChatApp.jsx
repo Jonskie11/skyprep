@@ -6,8 +6,10 @@ import {
   Bell,
   BellOff,
   Bookmark,
+  Camera,
   Check,
   CheckCheck,
+  ChevronRight,
   Cloud,
   Copy,
   Download,
@@ -46,6 +48,7 @@ import {
   Send,
   Settings2,
   ShieldCheck,
+  Smile,
   SmilePlus,
   Sparkles,
   Square,
@@ -88,6 +91,7 @@ const TURN_URL = import.meta.env.VITE_TURN_URL || '';
 const TURN_USER = import.meta.env.VITE_TURN_USER || 'openrelayproject';
 const TURN_PASS = import.meta.env.VITE_TURN_PASS || 'openrelayproject';
 const TURN_FALLBACK = [];
+const COMPOSER_EMOJIS = ['😊', '❤️', '🙏', '👍', '🎉', '😍', '😂', '🥹', '✨', '💙', '📚', '✅', '🔥', '😭', '🤍', '🌻', '☀️', '🕊️', '💪', '🙌', '😅', '🤗', '🌟', '💐'];
 const STUN_FALLBACK = [
   'stun:stun.l.google.com:19302',
   'stun:stun1.l.google.com:19302',
@@ -287,6 +291,11 @@ export function ChatApp({ token, user, onUserChange }) {
   const [forwarding, setForwarding] = useState(null);
   const [devotionOpen, setDevotionOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
+  const [composerActionsOpen, setComposerActionsOpen] = useState(false);
+  const [composerPlusOpen, setComposerPlusOpen] = useState(false);
+  const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
+  const [composerEmojiOpen, setComposerEmojiOpen] = useState(false);
   const [locked, setLocked] = useState(true);
   const [bgOpen, setBgOpen] = useState(false);
   const [chatBg, setChatBg] = useState(null);
@@ -337,6 +346,8 @@ export function ChatApp({ token, user, onUserChange }) {
   const messagesRef = useRef(null);
   const fileRef = useRef(null);
   const mediaRef = useRef(null);
+  const cameraPhotoRef = useRef(null);
+  const cameraVideoRef = useRef(null);
   const dragDepthRef = useRef(0);
   const pickerOpenRef = useRef(false);
   const pickerGuardUntilRef = useRef(0);
@@ -460,6 +471,8 @@ export function ChatApp({ token, user, onUserChange }) {
     setAttachments([]);
     if (fileRef.current) fileRef.current.value = '';
     if (mediaRef.current) mediaRef.current.value = '';
+    if (cameraPhotoRef.current) cameraPhotoRef.current.value = '';
+    if (cameraVideoRef.current) cameraVideoRef.current.value = '';
   };
   const displayName = (conversation) => (
     conversation?.kind === 'group'
@@ -472,6 +485,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const activeAvatar = activeIsGroup
     ? { name: activeDisplayName, avatarUrl: active?.photo || '', accent: 'sky' }
     : activePeerDisplay;
+  const composerCompact = (composerFocused || Boolean(draft.trim())) && !composerActionsOpen;
 
   useEffect(() => {
     if (embedded) return undefined;
@@ -515,6 +529,34 @@ export function ChatApp({ token, user, onUserChange }) {
   useEffect(() => {
     setNickname(user.name || '');
   }, [user.name]);
+
+  useEffect(() => {
+    setComposerFocused(false);
+    setComposerActionsOpen(false);
+    setComposerPlusOpen(false);
+    setCameraMenuOpen(false);
+    setComposerEmojiOpen(false);
+  }, [activeId]);
+
+  useEffect(() => {
+    const input = composerRef.current;
+    if (!input) return;
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+    input.style.overflowY = input.scrollHeight > 120 ? 'auto' : 'hidden';
+  }, [draft]);
+
+  useEffect(() => {
+    if (!composerPlusOpen && !cameraMenuOpen && !composerEmojiOpen) return undefined;
+    const closeMenus = (event) => {
+      if (event.target.closest?.('.composer')) return;
+      setComposerPlusOpen(false);
+      setCameraMenuOpen(false);
+      setComposerEmojiOpen(false);
+    };
+    document.addEventListener('pointerdown', closeMenus);
+    return () => document.removeEventListener('pointerdown', closeMenus);
+  }, [composerPlusOpen, cameraMenuOpen, composerEmojiOpen]);
 
   useEffect(() => {
     if (!profileOpen) return undefined;
@@ -1229,6 +1271,8 @@ export function ChatApp({ token, user, onUserChange }) {
       }
       if (fileRef.current) fileRef.current.value = '';
       if (mediaRef.current) mediaRef.current.value = '';
+      if (cameraPhotoRef.current) cameraPhotoRef.current.value = '';
+      if (cameraVideoRef.current) cameraVideoRef.current.value = '';
       if (sentCount) {
         socketRef.current?.emit('typing', { conversationId: active.id, typing: false });
         loadConversations();
@@ -3209,21 +3253,78 @@ export function ChatApp({ token, user, onUserChange }) {
                 </div>
               ) : (
                 <>
-                  <button type="button" className="icon-btn composer-icon" onClick={() => setDevotionOpen(true)} aria-label="Share a devotion" title="Share a devotion">
-                    <Heart size={19} />
-                  </button>
-                  <button type="button" className="icon-btn composer-icon" onClick={() => setContactOpen(true)} aria-label="Share your contact card" title="Share your study buddy card">
-                    <UserPlus size={19} />
-                  </button>
-                  <button type="button" className="icon-btn composer-icon" onClick={() => beginFilePick(mediaRef)} aria-label="Add photos or videos" title="Photos & videos">
-                    <ImageIcon size={19} />
-                  </button>
-                  <button type="button" className="icon-btn composer-icon" onClick={() => beginFilePick(fileRef)} aria-label="Attach a file" title="Attach a file">
-                    <Paperclip size={19} />
-                  </button>
-                  <button type="button" className="icon-btn composer-icon" onClick={() => void startVoiceRecording()} aria-label="Record a voice message" title="Voice message">
-                    <Mic size={19} />
-                  </button>
+                  {composerCompact ? (
+                    <button
+                      type="button"
+                      className="composer-expand"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        setComposerActionsOpen(true);
+                        composerRef.current?.focus();
+                      }}
+                      aria-label="Show message tools"
+                      title="Show message tools"
+                    >
+                      <ChevronRight size={20} />
+                    </button>
+                  ) : (
+                    <div className="composer-actions" onMouseDown={(event) => event.preventDefault()}>
+                      <div className="composer-menu-wrap">
+                        <button
+                          type="button"
+                          className="composer-action composer-action-primary"
+                          onClick={() => {
+                            setComposerPlusOpen((open) => !open);
+                            setCameraMenuOpen(false);
+                          }}
+                          aria-label="More message tools"
+                          title="More message tools"
+                        >
+                          <Plus size={20} />
+                        </button>
+                        {composerPlusOpen && (
+                          <div className="composer-menu" role="menu">
+                            <button type="button" onClick={() => { setComposerPlusOpen(false); beginFilePick(fileRef); }}>
+                              <Paperclip size={15} /> Attach file
+                            </button>
+                            <button type="button" onClick={() => { setComposerPlusOpen(false); setDevotionOpen(true); }}>
+                              <Heart size={15} /> Share a devotion
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="composer-menu-wrap">
+                        <button
+                          type="button"
+                          className="composer-action"
+                          onClick={() => {
+                            setCameraMenuOpen((open) => !open);
+                            setComposerPlusOpen(false);
+                          }}
+                          aria-label="Take a photo or video"
+                          title="Take a photo or video"
+                        >
+                          <Camera size={20} />
+                        </button>
+                        {cameraMenuOpen && (
+                          <div className="composer-menu camera-menu" role="menu">
+                            <button type="button" onClick={() => { setCameraMenuOpen(false); beginFilePick(cameraPhotoRef); }}>
+                              <Camera size={15} /> Take photo
+                            </button>
+                            <button type="button" onClick={() => { setCameraMenuOpen(false); beginFilePick(cameraVideoRef); }}>
+                              <Video size={15} /> Record video
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <button type="button" className="composer-action" onClick={() => beginFilePick(mediaRef)} aria-label="Add photos or videos" title="Photos & videos">
+                        <ImageIcon size={20} />
+                      </button>
+                      <button type="button" className="composer-action" onClick={() => void startVoiceRecording()} aria-label="Record a voice message" title="Voice message">
+                        <Mic size={20} />
+                      </button>
+                    </div>
+                  )}
                   <input
                     ref={mediaRef}
                     type="file"
@@ -3241,29 +3342,81 @@ export function ChatApp({ token, user, onUserChange }) {
                     onChange={chooseAttachments}
                     onCancel={finishFilePick}
                   />
-                  <textarea
-                    ref={composerRef}
-                    className="composer-input"
-                    rows={1}
-                    value={draft}
-                    onChange={(event) => onDraft(event.target.value)}
-                    onFocus={(event) => {
-                      window.setTimeout(() => event.target.scrollIntoView({ block: 'nearest' }), 220);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' && !event.shiftKey) {
-                        event.preventDefault();
-                        void sendMessage();
-                      }
-                    }}
-                    placeholder={replyTo ? "Write your reply…" : "Write something kind…"}
-                    aria-label="Message"
-                    inputMode="text"
-                    enterKeyHint="send"
-                    autoComplete="off"
-                    autoCorrect="on"
-                    spellCheck
+                  <input
+                    ref={cameraPhotoRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    hidden
+                    onChange={chooseAttachments}
+                    onCancel={finishFilePick}
                   />
+                  <input
+                    ref={cameraVideoRef}
+                    type="file"
+                    accept="video/*"
+                    capture="environment"
+                    hidden
+                    onChange={chooseAttachments}
+                    onCancel={finishFilePick}
+                  />
+                  <div className="composer-field">
+                    <textarea
+                      ref={composerRef}
+                      className="composer-input"
+                      rows={1}
+                      value={draft}
+                      onChange={(event) => onDraft(event.target.value)}
+                      onFocus={(event) => {
+                        setComposerFocused(true);
+                        window.setTimeout(() => event.target.scrollIntoView({ block: 'nearest' }), 220);
+                      }}
+                      onBlur={() => {
+                        setComposerFocused(false);
+                        setComposerActionsOpen(false);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && !event.shiftKey) {
+                          event.preventDefault();
+                          void sendMessage();
+                        }
+                      }}
+                      placeholder={replyTo ? "Reply…" : "Message"}
+                      aria-label="Message"
+                      inputMode="text"
+                      enterKeyHint="send"
+                      autoComplete="off"
+                      autoCorrect="on"
+                      spellCheck
+                    />
+                    <button
+                      type="button"
+                      className="composer-emoji-btn"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => setComposerEmojiOpen((open) => !open)}
+                      aria-label="Add an emoji"
+                      title="Add an emoji"
+                    >
+                      <Smile size={20} />
+                    </button>
+                    {composerEmojiOpen && (
+                      <div className="composer-emoji-pop" role="menu" onMouseDown={(event) => event.preventDefault()}>
+                        {COMPOSER_EMOJIS.map((emoji) => (
+                          <button
+                            type="button"
+                            key={emoji}
+                            onClick={() => {
+                              onDraft(`${draft}${emoji}`);
+                              setComposerEmojiOpen(false);
+                              composerRef.current?.focus();
+                            }}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
                     className={`send-btn ${!draft.trim() && !attachments.length ? 'quick-emoji-send' : ''}`}
