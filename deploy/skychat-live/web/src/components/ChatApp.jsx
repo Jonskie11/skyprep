@@ -2,6 +2,7 @@ import { parentStorage, storage } from '../storage.js';
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowDown,
   ArrowLeft,
   Ban,
   Bell,
@@ -254,6 +255,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [sending, setSending] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [newMessageCount, setNewMessageCount] = useState(0);
   const [typing, setTyping] = useState('');
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -365,6 +367,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const actionMessageRef = useRef(null);
   const composerRef = useRef(null);
   const messagesRef = useRef(null);
+  const messageScrollRef = useRef({ conversationId: '', lastMessageId: '', lastCount: 0, nearBottom: true });
   const fileRef = useRef(null);
   const mediaRef = useRef(null);
   const cameraPhotoRef = useRef(null);
@@ -1275,8 +1278,78 @@ export function ChatApp({ token, user, onUserChange }) {
   }, [search, newChat]);
 
   useEffect(() => {
-    messagesRef.current?.scrollTo({ top: messagesRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages]);
+    const node = messagesRef.current;
+    if (!node || loadingMessages || !messages.length) return;
+    const latest = messages[messages.length - 1];
+    const state = messageScrollRef.current;
+    const sameConversation = state.conversationId === activeIdRef.current;
+    const previousCount = sameConversation ? state.lastCount : 0;
+    const previousId = sameConversation ? state.lastMessageId : '';
+    const changedLatest = Boolean(previousId) && latest.id !== previousId;
+    const removed = messages.length < previousCount;
+    const incoming = changedLatest && !removed && messages.length >= previousCount;
+
+    state.conversationId = activeIdRef.current;
+    state.lastMessageId = latest.id;
+    state.lastCount = messages.length;
+
+    const scrollToLatest = (behavior = 'auto') => {
+      node.scrollTo({ top: node.scrollHeight, behavior });
+      state.nearBottom = true;
+    };
+
+    if (!sameConversation || !previousId) {
+      scrollToLatest('auto');
+      requestAnimationFrame(() => {
+        const frameNode = messagesRef.current;
+        if (!frameNode) return;
+        frameNode.scrollTop = frameNode.scrollHeight;
+        state.nearBottom = true;
+      });
+      setNewMessageCount(0);
+      return;
+    }
+
+    if (!incoming) return;
+
+    if (latest.senderId === user.id || state.nearBottom) {
+      scrollToLatest('smooth');
+      setNewMessageCount(0);
+      return;
+    }
+
+    const previousIndex = messages.findIndex((message) => message.id === previousId);
+    const added = previousIndex >= 0 ? messages.length - previousIndex - 1 : 1;
+    setNewMessageCount((count) => Math.max(1, count + added));
+  }, [loadingMessages, messages, user.id]);
+
+  useEffect(() => {
+    const node = messagesRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      const state = messageScrollRef.current;
+      if (!state.nearBottom) return;
+      node.scrollTop = node.scrollHeight;
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [activeId]);
+
+  const handleMessagesScroll = () => {
+    const node = messagesRef.current;
+    if (!node) return;
+    const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight <= 72;
+    messageScrollRef.current.nearBottom = nearBottom;
+    if (nearBottom && newMessageCount) setNewMessageCount(0);
+  };
+
+  const jumpToLatest = () => {
+    const node = messagesRef.current;
+    if (!node) return;
+    node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
+    messageScrollRef.current.nearBottom = true;
+    setNewMessageCount(0);
+  };
 
   useEffect(() => {
     if (localVideoRef.current) localVideoRef.current.srcObject = call?.localStream || null;
@@ -1285,6 +1358,8 @@ export function ChatApp({ token, user, onUserChange }) {
   const openConversation = async (conversationId, hint = null) => {
     setActiveId(conversationId);
     activeIdRef.current = conversationId;
+    messageScrollRef.current = { conversationId, lastMessageId: '', lastCount: 0, nearBottom: true };
+    setNewMessageCount(0);
     setMobileList(false);
     setMessages([]);
     setTyping('');
@@ -3466,11 +3541,13 @@ export function ChatApp({ token, user, onUserChange }) {
               </div>
             )}
 
-            <div
-              className="messages"
-              data-bg-tone={BACKGROUND_PRESETS.find((item) => item.id === chatBg?.preset)?.tone || undefined}
-              ref={messagesRef}
-            >
+            <div className="thread-messages">
+              <div
+                className="messages"
+                data-bg-tone={BACKGROUND_PRESETS.find((item) => item.id === chatBg?.preset)?.tone || undefined}
+                ref={messagesRef}
+                onScroll={handleMessagesScroll}
+              >
               {loadingMessages ? (
                 <div className="center-pad"><LoaderCircle size={22} className="spin" /></div>
               ) : messages.length === 0 ? (
@@ -3619,6 +3696,13 @@ export function ChatApp({ token, user, onUserChange }) {
                     <i /><i /><i />
                   </div>
                 </div>
+              )}
+              </div>
+              {newMessageCount > 0 && (
+                <button type="button" className="new-message-pill" onClick={jumpToLatest}>
+                  <ArrowDown size={14} />
+                  <span aria-live="polite">{newMessageCount === 1 ? '1 new message' : `${newMessageCount} new messages`}</span>
+                </button>
               )}
             </div>
 
