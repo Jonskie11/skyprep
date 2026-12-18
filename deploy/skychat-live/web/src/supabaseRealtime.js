@@ -152,7 +152,7 @@ export function connectRealtime({ token = '', user = null } = {}) {
             typing: Boolean(payload.new.typing_at),
           });
         }
-        const membershipChanged = !payload.old || Object.keys(payload.new || {})
+        const membershipChanged = payload.eventType === 'DELETE' || !payload.old || Object.keys(payload.new || {})
           .some((key) => key !== 'typing_at' && payload.new[key] !== payload.old[key]);
         if (membershipChanged) emit('conversation:changed');
       })
