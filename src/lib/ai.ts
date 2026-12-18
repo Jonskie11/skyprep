@@ -659,7 +659,7 @@ async function callGemini(config: AiConfig, options: CallOptions): Promise<strin
   const tryModel = async (model: string): Promise<{ text?: string; error?: Error; fatal?: Error }> => {
     let response: Response;
     try {
-      response = await geminiFetch(model, apiKey, options, maxTokens, true);
+      response = await geminiFetch(model, apiKey, options, maxTokens, options.videoUrl ? false : true);
     } catch (err) {
       return { error: err instanceof Error ? err : new Error('Gemini did not respond.') };
     }
@@ -667,7 +667,7 @@ async function callGemini(config: AiConfig, options: CallOptions): Promise<strin
       // Some models reject the frame-rate or resolution hints for YouTube video input.
       options = { ...options, videoFps: undefined, videoLowResolution: false };
       try {
-        response = await geminiFetch(model, apiKey, options, maxTokens, true);
+        response = await geminiFetch(model, apiKey, options, maxTokens, false);
       } catch (err) {
         return { error: err instanceof Error ? err : new Error('Gemini did not respond.') };
       }
