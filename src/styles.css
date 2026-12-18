@@ -2985,31 +2985,31 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
 
 /* ---------- Extra whole-app skins ---------- */
 :root[data-skin="love"] {
-  --skin-base: #fff8fb;
-  --skin-soft: #ffe4ec;
-  --skin-card: #fffafc;
-  --skin-surface: rgba(255, 248, 251, 0.86);
+  --skin-base: #fff0f6;
+  --skin-soft: #ffd6e6;
+  --skin-card: #fff5f9;
+  --skin-surface: rgba(255, 240, 246, 0.9);
   --skin-ink-base: #4a1024;
-  --sky-25: #fff8fb;
-  --sky-50: #fff1f5;
-  --sky-100: #ffe4ec;
-  --sky-200: #fecdd9;
-  --sky-300: #fda4bb;
-  --sky-400: #fb7185;
+  --sky-25: #fff0f6;
+  --sky-50: #ffe4ef;
+  --sky-100: #ffd6e6;
+  --sky-200: #ffb8d2;
+  --sky-300: #ff8fb6;
+  --sky-400: #fb5f95;
   --sky-500: #e11d48;
   --sky-600: #be123c;
   --sky-700: #9f1239;
   --sky-800: #881337;
   --sky-900: #4c0519;
-  --ink: #4a1024;
-  --ink-soft: #7f334b;
-  --muted: #9b6475;
-  --line: rgba(190, 18, 60, 0.14);
-  --line-strong: rgba(190, 18, 60, 0.24);
-  --surface: rgba(255, 248, 251, 0.86);
-  --surface-solid: #fffafc;
-  --shadow: 0 18px 40px -26px rgba(190, 18, 60, 0.28), 0 2px 8px rgba(136, 19, 55, 0.05);
-  --shadow-lg: 0 34px 70px -36px rgba(190, 18, 60, 0.35), 0 4px 14px rgba(136, 19, 55, 0.06);
+  --ink: #3f0a1d;
+  --ink-soft: #7a2c46;
+  --muted: #9a5a70;
+  --line: rgba(225, 29, 72, 0.2);
+  --line-strong: rgba(225, 29, 72, 0.32);
+  --surface: rgba(255, 240, 246, 0.9);
+  --surface-solid: #fff5f9;
+  --shadow: 0 18px 40px -26px rgba(225, 29, 72, 0.32), 0 2px 8px rgba(136, 19, 55, 0.07);
+  --shadow-lg: 0 34px 70px -36px rgba(225, 29, 72, 0.4), 0 4px 14px rgba(136, 19, 55, 0.08);
   --good: #0f9d76;
   --good-soft: #e7fbf3;
   --warn: #b45309;
@@ -3018,31 +3018,31 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
   --bad-soft: #ffe4e6;
 }
 :root[data-skin="gray"] {
-  --skin-base: #f8fafc;
-  --skin-soft: #e2e8f0;
-  --skin-card: #fbfcfd;
-  --skin-surface: rgba(248, 250, 252, 0.86);
+  --skin-base: #e2e8ef;
+  --skin-soft: #cbd5e0;
+  --skin-card: #edf1f5;
+  --skin-surface: rgba(228, 234, 241, 0.93);
   --skin-ink-base: #1e293b;
-  --sky-25: #f8fafc;
-  --sky-50: #f1f5f9;
-  --sky-100: #e2e8f0;
-  --sky-200: #cbd5e1;
-  --sky-300: #94a3b8;
-  --sky-400: #64748b;
-  --sky-500: #475569;
-  --sky-600: #334155;
-  --sky-700: #1e293b;
-  --sky-800: #0f172a;
-  --sky-900: #020617;
+  --sky-25: #e2e8ef;
+  --sky-50: #d9e1e9;
+  --sky-100: #cbd5e0;
+  --sky-200: #b2c0cf;
+  --sky-300: #8fa0b2;
+  --sky-400: #6f8095;
+  --sky-500: #4d5f75;
+  --sky-600: #3a4a5f;
+  --sky-700: #2a384a;
+  --sky-800: #1b2533;
+  --sky-900: #0f1720;
   --ink: #1e293b;
-  --ink-soft: #475569;
-  --muted: #64748b;
-  --line: rgba(51, 65, 85, 0.14);
-  --line-strong: rgba(51, 65, 85, 0.24);
-  --surface: rgba(248, 250, 252, 0.86);
-  --surface-solid: #fbfcfd;
-  --shadow: 0 18px 40px -26px rgba(51, 65, 85, 0.26), 0 2px 8px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 34px 70px -36px rgba(51, 65, 85, 0.32), 0 4px 14px rgba(15, 23, 42, 0.05);
+  --ink-soft: #445368;
+  --muted: #65758a;
+  --line: rgba(51, 65, 85, 0.18);
+  --line-strong: rgba(51, 65, 85, 0.3);
+  --surface: rgba(228, 234, 241, 0.93);
+  --surface-solid: #edf1f5;
+  --shadow: 0 18px 40px -26px rgba(51, 65, 85, 0.28), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --shadow-lg: 0 34px 70px -36px rgba(51, 65, 85, 0.35), 0 4px 14px rgba(15, 23, 42, 0.07);
 }
 :root[data-theme="dark"][data-skin="black"] {
   --skin-base: #08080a;
@@ -3082,17 +3082,17 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
 :root[data-theme="dark"][data-skin="black"] body { background: var(--sky-25); }
 :root[data-skin="love"] .sky-bg {
   background:
-    radial-gradient(1100px 700px at 8% -8%, rgba(251, 113, 133, 0.2) 0%, transparent 62%),
-    radial-gradient(900px 600px at 102% -4%, rgba(244, 114, 182, 0.16) 0%, transparent 55%),
-    radial-gradient(900px 700px at 50% 112%, rgba(225, 29, 72, 0.12) 0%, transparent 60%),
-    linear-gradient(180deg, #fff8fb 0%, #fff1f5 52%, #fff8fb 100%);
+    radial-gradient(1100px 700px at 8% -8%, rgba(251, 113, 133, 0.3) 0%, transparent 62%),
+    radial-gradient(900px 600px at 102% -4%, rgba(244, 114, 182, 0.26) 0%, transparent 55%),
+    radial-gradient(900px 700px at 50% 112%, rgba(225, 29, 72, 0.2) 0%, transparent 60%),
+    linear-gradient(180deg, #fff0f6 0%, #ffe4ef 52%, #fff0f6 100%);
 }
 :root[data-skin="gray"] .sky-bg {
   background:
-    radial-gradient(1100px 700px at 8% -8%, rgba(148, 163, 184, 0.22) 0%, transparent 62%),
-    radial-gradient(900px 600px at 102% -4%, rgba(203, 213, 225, 0.28) 0%, transparent 55%),
-    radial-gradient(900px 700px at 50% 112%, rgba(100, 116, 139, 0.12) 0%, transparent 60%),
-    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 52%, #f8fafc 100%);
+    radial-gradient(1100px 700px at 8% -8%, rgba(148, 163, 184, 0.3) 0%, transparent 62%),
+    radial-gradient(900px 600px at 102% -4%, rgba(148, 163, 184, 0.22) 0%, transparent 55%),
+    radial-gradient(900px 700px at 50% 112%, rgba(100, 116, 139, 0.16) 0%, transparent 60%),
+    linear-gradient(180deg, #e2e8ef 0%, #d9e1e9 52%, #e2e8ef 100%);
 }
 :root[data-theme="dark"][data-skin="black"] .sky-bg {
   background:
@@ -3101,17 +3101,17 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
     radial-gradient(900px 700px at 50% 112%, rgba(161, 161, 170, 0.08) 0%, transparent 60%),
     linear-gradient(180deg, #08080a 0%, #101012 52%, #08080a 100%);
 }
-:root[data-skin="love"] .sidebar { background: rgba(255, 248, 251, 0.78); }
-:root[data-skin="gray"] .sidebar { background: rgba(248, 250, 252, 0.82); }
+:root[data-skin="love"] .sidebar { background: rgba(255, 240, 246, 0.84); }
+:root[data-skin="gray"] .sidebar { background: rgba(216, 223, 232, 0.92); }
 :root[data-theme="dark"][data-skin="black"] .sidebar { background: color-mix(in srgb, var(--accent-base) 6%, rgba(10, 10, 12, 0.92)); }
 :root[data-skin="love"] .nav-item.active { background: linear-gradient(135deg, #ffe4ec, #fff1f5); border-color: rgba(225, 29, 72, 0.22); color: #881337; }
 :root[data-skin="gray"] .nav-item.active { background: linear-gradient(135deg, #e2e8f0, #f1f5f9); border-color: rgba(51, 65, 85, 0.2); color: #1e293b; }
 :root[data-theme="dark"][data-skin="black"] .nav-item.active { background: linear-gradient(135deg, #27272a, #1a1a1d); border-color: rgba(255, 255, 255, 0.16); color: #fafafa; }
-:root[data-skin="love"] .card-sky { background: linear-gradient(160deg, rgba(255, 241, 245, 0.96), rgba(255, 228, 236, 0.82)); border-color: rgba(225, 29, 72, 0.16); }
-:root[data-skin="gray"] .card-sky { background: linear-gradient(160deg, rgba(248, 250, 252, 0.96), rgba(226, 232, 240, 0.84)); border-color: rgba(51, 65, 85, 0.14); }
+:root[data-skin="love"] .card-sky { background: linear-gradient(160deg, rgba(255, 228, 238, 0.98), rgba(255, 208, 226, 0.9)); border-color: rgba(225, 29, 72, 0.24); }
+:root[data-skin="gray"] .card-sky { background: linear-gradient(160deg, rgba(229, 234, 240, 0.98), rgba(199, 208, 219, 0.95)); border-color: rgba(51, 65, 85, 0.26); }
 :root[data-theme="dark"][data-skin="black"] .card-sky { background: linear-gradient(160deg, #1a1a1d, #101012); border-color: rgba(255, 255, 255, 0.1); }
-:root[data-skin="love"] .hero { background: linear-gradient(135deg, #fff1f5 0%, #ffe4ec 48%, #fff8fb 100%); }
-:root[data-skin="gray"] .hero { background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 48%, #f8fafc 100%); }
+:root[data-skin="love"] .hero { background: linear-gradient(135deg, #ffe4ef 0%, #ffd1e3 48%, #fff0f6 100%); }
+:root[data-skin="gray"] .hero { background: linear-gradient(135deg, #dce3ea 0%, #c6cfda 48%, #e2e8ef 100%); }
 :root[data-theme="dark"][data-skin="black"] .hero { background: linear-gradient(135deg, #141416 0%, #1a1a1d 48%, #0c0c0e 100%); }
 
 /* Make the extra skins cover controls and secondary surfaces, not just the shell. */
@@ -3124,9 +3124,9 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
 :root[data-skin="gray"] .hero-stat .l,
 :root[data-skin="gray"] .hero-ring .ring-label { color: var(--sky-700); }
 :root[data-skin="love"] .hero-stat,
-:root[data-skin="love"] .hero-ring { background: rgba(255, 255, 255, 0.62); border-color: rgba(190, 18, 60, 0.14); }
+:root[data-skin="love"] .hero-ring { background: rgba(255, 245, 249, 0.8); border-color: rgba(225, 29, 72, 0.2); }
 :root[data-skin="gray"] .hero-stat,
-:root[data-skin="gray"] .hero-ring { background: rgba(255, 255, 255, 0.66); border-color: rgba(51, 65, 85, 0.14); }
+:root[data-skin="gray"] .hero-ring { background: rgba(248, 250, 252, 0.78); border-color: rgba(51, 65, 85, 0.2); }
 :root[data-theme="dark"][data-skin="black"] .mobile-top,
 :root[data-theme="dark"][data-skin="black"] .mobile-nav,
 :root[data-theme="dark"][data-skin="black"] .profile-mini { background: color-mix(in srgb, var(--accent-base) 6%, #101012); border-color: var(--line); }
@@ -3189,18 +3189,14 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
   color: var(--ink);
 }
 
-/* Keep the selected accent visible in every skin, including Black, Soft gray, and Love. */
-:root[data-skin="love"] .nav-item.active,
-:root[data-skin="gray"] .nav-item.active,
+/* Black keeps the selected accent on its active navigation item. */
 :root[data-theme="dark"][data-skin="black"] .nav-item.active {
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, var(--surface-solid)), color-mix(in srgb, var(--accent) 10%, var(--surface-solid)));
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
   color: var(--accent-ink);
 }
 
-/* The accent colour also tints the shell, cards, and background in every skin. */
-:root[data-skin="love"],
-:root[data-skin="gray"],
+/* Black keeps the selected accent tint, while Soft gray and Love keep their own surfaces. */
 :root[data-theme="dark"][data-skin="black"] {
   --sky-25: color-mix(in srgb, var(--accent-base) 4%, var(--skin-base));
   --sky-50: color-mix(in srgb, var(--accent-base) 9%, var(--skin-base));
@@ -3220,8 +3216,6 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
   --shadow: 0 18px 40px -26px color-mix(in srgb, var(--accent-base) 30%, transparent), 0 2px 8px rgba(0, 0, 0, 0.06);
   --shadow-lg: 0 34px 70px -36px color-mix(in srgb, var(--accent-base) 38%, transparent), 0 4px 14px rgba(0, 0, 0, 0.07);
 }
-:root[data-skin="love"] .sky-bg,
-:root[data-skin="gray"] .sky-bg,
 :root[data-theme="dark"][data-skin="black"] .sky-bg {
   background:
     radial-gradient(1100px 700px at 8% -8%, color-mix(in srgb, var(--accent) 18%, transparent) 0%, transparent 62%),
@@ -3229,26 +3223,16 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
     radial-gradient(900px 700px at 50% 112%, color-mix(in srgb, var(--accent) 12%, transparent) 0%, transparent 60%),
     linear-gradient(180deg, var(--sky-25) 0%, var(--sky-50) 52%, var(--sky-25) 100%);
 }
-:root[data-skin="love"] .sidebar,
-:root[data-skin="gray"] .sidebar,
 :root[data-theme="dark"][data-skin="black"] .sidebar {
   background: color-mix(in srgb, var(--accent) 6%, var(--skin-surface));
 }
-:root[data-skin="love"] .card-sky,
-:root[data-skin="gray"] .card-sky,
 :root[data-theme="dark"][data-skin="black"] .card-sky {
   background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 10%, var(--skin-card)), color-mix(in srgb, var(--accent) 18%, var(--skin-card)));
   border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
 }
-:root[data-skin="love"] .hero,
-:root[data-skin="gray"] .hero,
 :root[data-theme="dark"][data-skin="black"] .hero {
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--skin-card)) 0%, color-mix(in srgb, var(--accent) 20%, var(--skin-card)) 48%, color-mix(in srgb, var(--accent) 8%, var(--skin-card)) 100%);
 }
-:root[data-skin="love"] .hero-stat,
-:root[data-skin="love"] .hero-ring,
-:root[data-skin="gray"] .hero-stat,
-:root[data-skin="gray"] .hero-ring,
 :root[data-theme="dark"][data-skin="black"] .hero-stat,
 :root[data-theme="dark"][data-skin="black"] .hero-ring {
   background: color-mix(in srgb, var(--accent) 8%, var(--skin-surface));
