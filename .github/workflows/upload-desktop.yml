@@ -1,6 +1,9 @@
 name: Upload desktop release assets
 
 on:
+  push:
+    paths:
+      - .github/workflows/upload-desktop.yml
   workflow_dispatch:
 
 permissions:
