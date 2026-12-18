@@ -121,6 +121,42 @@ function groupReactions(rows = [], profiles = new Map()) {
   return [...grouped.values()];
 }
 
+function normalizeStoryOverlays(value) {
+  const list = Array.isArray(value) ? value : asJson(value, []);
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 20).map((item, index) => ({
+    id: String(item?.id || `overlay-${index}`).slice(0, 60),
+    type: ['text', 'link', 'emoji'].includes(item?.type) ? item.type : 'text',
+    text: String(item?.text || '').slice(0, 300),
+    x: Math.min(96, Math.max(4, Number(item?.x) || 50)),
+    y: Math.min(94, Math.max(6, Number(item?.y) || 50)),
+  })).filter((item) => item.text.trim());
+}
+
+function storyReactionSummary(rows = [], me = '') {
+  const grouped = new Map();
+  for (const row of rows) {
+    const current = grouped.get(row.emoji) || { emoji: row.emoji, count: 0, mine: false };
+    current.count += 1;
+    if (row.user_id === me) current.mine = true;
+    grouped.set(row.emoji, current);
+  }
+  return [...grouped.values()].sort((a, b) => b.count - a.count);
+}
+
+async function storyReactionsByStoryIds(client, ids) {
+  const unique = [...new Set((ids || []).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const { data, error } = await client.from('story_reactions').select('*').in('story_id', unique);
+  if (error) throw new Error(error.message);
+  const grouped = new Map();
+  for (const row of data || []) {
+    if (!grouped.has(row.story_id)) grouped.set(row.story_id, []);
+    grouped.get(row.story_id).push(row);
+  }
+  return grouped;
+}
+
 async function hydrateMessages(client, rows) {
   const list = rows || [];
   if (!list.length) return [];
@@ -193,22 +229,34 @@ export async function fetchMessageById(id) {
 async function hydrateStories(client, rows) {
   const list = rows || [];
   if (!list.length) return [];
+  const me = await uidOrThrow();
   const owners = await profilesByIds(client, list.map((row) => row.owner_id));
   const files = await filesByIds(client, list.map((row) => row.file_id));
-  return Promise.all(list.map(async (row) => ({
-    id: row.id,
-    owner: profile(owners.get(row.owner_id)),
-    kind: row.kind || 'text',
-    text: row.text || '',
-    caption: row.caption || '',
-    gifUrl: row.gif_url || '',
-    musicUrl: row.music_url || '',
-    musicTitle: row.music_title || '',
-    background: row.background || 'sky',
-    file: await filePayload(client, files.get(row.file_id)),
-    createdAt: row.created_at,
-    expiresAt: new Date(new Date(row.created_at).getTime() + 24 * 60 * 60 * 1000).toISOString(),
-  })));
+  const reactions = await storyReactionsByStoryIds(client, list.map((row) => row.id));
+  return Promise.all(list.map(async (row) => {
+    const storyReactions = reactions.get(row.id) || [];
+    const visibleReactions = row.owner_id === me
+      ? storyReactions
+      : storyReactions.filter((reaction) => reaction.user_id === me);
+    return {
+      id: row.id,
+      owner: profile(owners.get(row.owner_id)),
+      kind: row.kind || 'text',
+      text: row.text || '',
+      caption: row.caption || '',
+      gifUrl: row.gif_url || '',
+      musicUrl: row.music_url || '',
+      musicTitle: row.music_title || '',
+      background: row.background || 'sky',
+      overlays: normalizeStoryOverlays(row.overlays),
+      audience: row.audience === 'selected' ? 'selected' : 'buddies',
+      audienceIds: Array.isArray(row.audience_ids) ? row.audience_ids : [],
+      reactions: storyReactionSummary(visibleReactions, me),
+      file: await filePayload(client, files.get(row.file_id)),
+      createdAt: row.created_at,
+      expiresAt: new Date(new Date(row.created_at).getTime() + 24 * 60 * 60 * 1000).toISOString(),
+    };
+  }));
 }
 
 export async function fetchReactions(messageId) {
@@ -314,6 +362,22 @@ function storyValues(form) {
     const text = String(value || '').slice(0, 1200);
     return /^https?:\/\//i.test(text) ? text : '';
   };
+  const audience = form.get('audience') === 'selected' ? 'selected' : 'buddies';
+  let overlays = [];
+  let audienceIds = [];
+  try {
+    overlays = normalizeStoryOverlays(JSON.parse(String(form.get('overlays') || '[]')));
+  } catch {
+    overlays = [];
+  }
+  try {
+    const parsed = JSON.parse(String(form.get('audienceIds') || '[]'));
+    audienceIds = Array.isArray(parsed)
+      ? [...new Set(parsed.map((id) => String(id || '')).filter(Boolean))].slice(0, 50)
+      : [];
+  } catch {
+    audienceIds = [];
+  }
   return {
     kind,
     text: String(form.get('text') || '').slice(0, 600),
@@ -322,6 +386,9 @@ function storyValues(form) {
     music_url: safeUrl(form.get('musicUrl')),
     music_title: String(form.get('musicTitle') || '').slice(0, 120),
     background: String(form.get('background') || 'sky').slice(0, 24),
+    overlays,
+    audience,
+    audience_ids: audience === 'selected' ? audienceIds : [],
   };
 }
 
@@ -391,6 +458,9 @@ async function apiStories(method, id, form) {
   const values = storyValues(form);
   if (values.kind === 'photo' && !form.get('file')) fail('Choose a photo for your story.');
   if (values.kind === 'text' && !values.text.trim()) fail('Write something for your story.');
+  if (values.audience === 'selected' && !values.audience_ids.length) {
+    fail('Choose at least one person who can see this story.');
+  }
   const storyId = crypto.randomUUID();
   const file = form.get('file');
   let fileRow = null;
@@ -411,6 +481,70 @@ async function apiStories(method, id, form) {
   }
   const [story] = await hydrateStories(client, [data]);
   return { story };
+}
+
+async function apiStoryInsights(id) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const { data: story, error } = await client.from('stories').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!story) fail('That story was not found.', 404);
+  if (story.owner_id !== me) fail('Only the person who shared this story can see its insights.', 403);
+  const [{ data: views, error: viewError }, { data: reactions, error: reactionError }] = await Promise.all([
+    client.from('story_views').select('*').eq('story_id', id).order('viewed_at', { ascending: false }),
+    client.from('story_reactions').select('*').eq('story_id', id).order('created_at', { ascending: false }),
+  ]);
+  if (viewError) throw new Error(viewError.message);
+  if (reactionError) throw new Error(reactionError.message);
+  const people = await profilesByIds(client, [
+    ...(views || []).map((row) => row.user_id),
+    ...(reactions || []).map((row) => row.user_id),
+  ]);
+  return {
+    viewers: (views || []).map((row) => ({ user: profile(people.get(row.user_id)), viewedAt: row.viewed_at })).filter((row) => row.user),
+    reactions: (reactions || []).map((row) => ({ emoji: row.emoji, user: profile(people.get(row.user_id)), createdAt: row.created_at })).filter((row) => row.user),
+  };
+}
+
+async function apiStoryView(id) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const { error } = await client.from('story_views').upsert({
+    story_id: id,
+    user_id: me,
+    viewed_at: new Date().toISOString(),
+  }, { onConflict: 'story_id,user_id' });
+  if (error) throw new Error(error.message);
+  return { ok: true };
+}
+
+async function apiStoryReaction(id, body) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const emoji = String(body?.emoji || '').trim().slice(0, 12);
+  if (!emoji) fail('Choose a reaction.');
+  const { data: existing, error: readError } = await client
+    .from('story_reactions')
+    .select('*')
+    .eq('story_id', id)
+    .eq('user_id', me)
+    .maybeSingle();
+  if (readError) throw new Error(readError.message);
+  if (existing?.emoji === emoji) {
+    const { error } = await client.from('story_reactions').delete().eq('story_id', id).eq('user_id', me);
+    if (error) throw new Error(error.message);
+  } else {
+    const { error } = await client.from('story_reactions').upsert({
+      story_id: id,
+      user_id: me,
+      emoji,
+      created_at: new Date().toISOString(),
+    }, { onConflict: 'story_id,user_id' });
+    if (error) throw new Error(error.message);
+  }
+  const { data: rows, error } = await client.from('story_reactions').select('*').eq('story_id', id);
+  if (error) throw new Error(error.message);
+  return { reactions: storyReactionSummary((rows || []).filter((row) => row.user_id === me), me) };
 }
 
 async function apiConversations(method, body) {
@@ -562,7 +696,7 @@ async function apiMessages(method, conversationId, form) {
   }
   await assertCanMessage(client, conversationId, me);
   const body = String(form.get('body') || '').slice(0, 20000);
-  const kind = ['text', 'devotion', 'contact', 'encrypted', 'call', 'voice', 'system'].includes(String(form.get('kind') || ''))
+  const kind = ['text', 'devotion', 'contact', 'encrypted', 'call', 'voice', 'system', 'story'].includes(String(form.get('kind') || ''))
     ? String(form.get('kind'))
     : 'text';
   const replyToId = String(form.get('replyToId') || '') || null;
@@ -757,6 +891,12 @@ export async function supabaseApi(path, options = {}) {
     return { publicKey: data.public_jwk };
   }
   if (pathname === '/api/stories') return apiStories(method, '', form);
+  match = pathname.match(/^\/api\/stories\/([^/]+)\/insights$/);
+  if (match && method === 'GET') return apiStoryInsights(match[1]);
+  match = pathname.match(/^\/api\/stories\/([^/]+)\/view$/);
+  if (match && method === 'POST') return apiStoryView(match[1]);
+  match = pathname.match(/^\/api\/stories\/([^/]+)\/reactions$/);
+  if (match && method === 'POST') return apiStoryReaction(match[1], body);
   match = pathname.match(/^\/api\/stories\/([^/]+)$/);
   if (match && method === 'DELETE') return apiStories('DELETE', match[1]);
   if (pathname === '/api/conversations') return apiConversations(method, body);

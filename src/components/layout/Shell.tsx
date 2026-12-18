@@ -95,7 +95,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const activeSubjects = state.subjects.filter((s) => s.active);
   const dueCount = stats.dueCount;
   const systemDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-  const isDark = state.settings.theme === 'dark' || (state.settings.theme === 'system' && systemDark);
+  const isDark = state.settings.theme === 'dark' || state.settings.theme === 'black' || (state.settings.theme === 'system' && systemDark);
   const toggleTheme = () =>
     dispatch({ type: 'settings', patch: { theme: isDark ? 'light' : 'dark' } });
   const signOut = () => {

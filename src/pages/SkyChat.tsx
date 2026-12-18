@@ -32,10 +32,18 @@ export function SkyChat({ active = true }: { active?: boolean }) {
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
-  const theme = state.settings.theme === 'system' ? (prefersDark ? 'dark' : 'light') : state.settings.theme;
+  const themeSetting = state.settings.theme ?? 'light';
+  const theme = themeSetting === 'system'
+    ? (prefersDark ? 'dark' : 'light')
+    : themeSetting === 'black'
+      ? 'dark'
+      : themeSetting === 'gray' || themeSetting === 'love'
+        ? 'light'
+        : themeSetting;
+  const skin = themeSetting === 'black' || themeSetting === 'gray' || themeSetting === 'love' ? themeSetting : 'sky';
   const accent = state.settings.accent ?? 'sky';
   const background = state.settings.background ?? 'clouds';
-  const [src] = useState(() => chatUrl(theme, accent, background));
+  const [src] = useState(() => chatUrl(theme, accent, background, skin));
 
   useEffect(() => {
     const onStorageMessage = (event: MessageEvent) => {
@@ -69,7 +77,7 @@ export function SkyChat({ active = true }: { active?: boolean }) {
 
   useEffect(() => {
     const sendTheme = () => {
-      iframeRef.current?.contentWindow?.postMessage({ type: 'skychat:theme', theme, accent, background }, messageTarget);
+      iframeRef.current?.contentWindow?.postMessage({ type: 'skychat:theme', theme, accent, background, skin }, messageTarget);
     };
     const sendToken = () => {
       if (!token) return;
@@ -160,7 +168,7 @@ export function SkyChat({ active = true }: { active?: boolean }) {
     window.addEventListener('message', onMessage);
     sendTheme();
     return () => window.removeEventListener('message', onMessage);
-  }, [active, token, theme, accent, background, navigate]);
+  }, [active, token, theme, accent, background, skin, navigate]);
 
   useEffect(() => {
     if (!active) return;
@@ -181,7 +189,7 @@ export function SkyChat({ active = true }: { active?: boolean }) {
     const id = window.setInterval(() => {
       if (ackedRef.current) return;
       iframeRef.current?.contentWindow?.postMessage({ type: 'skychat:token', token, refreshToken, user }, messageTarget);
-      iframeRef.current?.contentWindow?.postMessage({ type: 'skychat:theme', theme, accent, background }, messageTarget);
+      iframeRef.current?.contentWindow?.postMessage({ type: 'skychat:theme', theme, accent, background, skin }, messageTarget);
     }, 700);
     const stop = window.setTimeout(() => window.clearInterval(id), 12000);
     return () => {
@@ -332,7 +340,7 @@ export function SkyChat({ active = true }: { active?: boolean }) {
               );
             }
             iframeRef.current?.contentWindow?.postMessage(
-              { type: 'skychat:theme', theme, accent, background },
+              { type: 'skychat:theme', theme, accent, background, skin },
               messageTarget
             );
             iframeRef.current?.contentWindow?.postMessage({ type: 'skychat:active', active }, messageTarget);

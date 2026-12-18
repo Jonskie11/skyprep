@@ -65,7 +65,7 @@ import { api, fileUrl, formatBytes, formatTime, setToken } from '../api.js';
 import { connectRealtime } from '../supabaseRealtime.js';
 import { clearSupabaseSession } from '../supabase.js';
 import { Avatar } from './Avatar.jsx';
-import { StoriesRail, StoryComposer, StoryViewer } from './Stories.jsx';
+import { StoriesRail, StoryComposer, StoryReplyCard, StoryViewer } from './Stories.jsx';
 import { decryptConversation, decryptFile, decryptMessage } from '../e2e.js';
 import { canEditMessage, messageEditRemaining } from '../messageEdit.js';
 import { PinLock } from './PinLock.jsx';
@@ -297,6 +297,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [stories, setStories] = useState([]);
   const [storiesLoading, setStoriesLoading] = useState(false);
   const [storyComposer, setStoryComposer] = useState(false);
+  const [storyDraft, setStoryDraft] = useState(null);
   const [storyView, setStoryView] = useState(null);
   const [call, setCall] = useState(null);
   const [callMinimized, setCallMinimized] = useState(false);
@@ -357,6 +358,8 @@ export function ChatApp({ token, user, onUserChange }) {
   const remoteVideoRef = useRef(null);
   const localVideoRef = useRef(null);
   const contactNicknamesRef = useRef(contactNicknames);
+  const profileRef = useRef(null);
+  const profileButtonRef = useRef(null);
   const embeddedActiveRef = useRef(!embedded);
   embeddedActiveRef.current = embeddedActive;
   const longPressRef = useRef({ timer: 0, x: 0, y: 0, fired: false });
@@ -512,6 +515,23 @@ export function ChatApp({ token, user, onUserChange }) {
   useEffect(() => {
     setNickname(user.name || '');
   }, [user.name]);
+
+  useEffect(() => {
+    if (!profileOpen) return undefined;
+    const closeOnOutside = (event) => {
+      if (profileRef.current?.contains(event.target) || profileButtonRef.current?.contains(event.target)) return;
+      setProfileOpen(false);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setProfileOpen(false);
+    };
+    document.addEventListener('mousedown', closeOnOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('mousedown', closeOnOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [profileOpen]);
 
   const saveNickname = async () => {
     const next = nickname.trim().replace(/\s+/g, ' ');
@@ -1469,6 +1489,65 @@ export function ChatApp({ token, user, onUserChange }) {
   const shareDevotion = async (payload) => {
     const ok = await sendMessage(payload);
     if (ok) setDevotionOpen(false);
+  };
+
+  const shareDevotionToStory = (payload) => {
+    const devotion = payload?.meta?.devotion;
+    if (!devotion) return;
+    const text = [
+      devotion.title,
+      devotion.ref,
+      `“${devotion.text}”`,
+      devotion.body,
+      devotion.prayer,
+    ].filter(Boolean).join('\n\n').slice(0, 600);
+    setDevotionOpen(false);
+    setStoryDraft({ kind: 'text', background: 'dawn', text });
+    setStoryComposer(true);
+  };
+
+  const updateStoryReactions = (storyId, reactions) => {
+    const patch = (story) => (story.id === storyId ? { ...story, reactions } : story);
+    setStories((current) => current.map(patch));
+    setStoryView((current) => (current
+      ? { ...current, stories: current.stories.map(patch) }
+      : current));
+  };
+
+  const startStoryChat = async (person) => {
+    if (!person?.id) return;
+    try {
+      const result = await api('/api/conversations', { body: { peerId: person.id } });
+      await loadConversations();
+      setStoryView(null);
+      await openConversation(result.conversation.id, result.conversation);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const replyToStory = async (story, text) => {
+    if (!story?.owner?.id || !text.trim()) return;
+    const result = await api('/api/conversations', { body: { peerId: story.owner.id } });
+    const conversation = result.conversation;
+    const form = new FormData();
+    form.append('body', text.trim());
+    form.append('kind', 'story');
+    form.append('meta', JSON.stringify({
+      story: {
+        id: story.id,
+        kind: story.kind,
+        text: story.text,
+        caption: story.caption,
+        owner: { id: story.owner.id, name: story.owner.name },
+        createdAt: story.createdAt,
+      },
+    }));
+    await api(`/api/conversations/${conversation.id}/messages`, { form });
+    await loadConversations();
+    setStoryView(null);
+    await openConversation(conversation.id, conversation);
+    showToast('Story reply sent.');
   };
 
   const forwardMessage = async (conversationIds) => {
@@ -2568,6 +2647,7 @@ export function ChatApp({ token, user, onUserChange }) {
           <button
             type="button"
             className="icon-btn"
+            ref={profileButtonRef}
             onClick={() => {
               setProfileOpen((open) => {
                 if (!open) {
@@ -2584,7 +2664,7 @@ export function ChatApp({ token, user, onUserChange }) {
         </div>
 
         {profileOpen && (
-          <div className="profile-pop card">
+          <div className="profile-pop card" ref={profileRef}>
             <div className="row gap-10">
               <Avatar user={user} size={38} />
               <div className="min-w-0">
@@ -2693,7 +2773,7 @@ export function ChatApp({ token, user, onUserChange }) {
           stories={stories}
           user={user}
           loading={storiesLoading}
-          onAdd={() => setStoryComposer(true)}
+          onAdd={() => { setStoryDraft(null); setStoryComposer(true); }}
           onOpen={(items, index) => setStoryView({ stories: items, index })}
         />
 
@@ -2946,6 +3026,7 @@ export function ChatApp({ token, user, onUserChange }) {
                   const delivery = message.readAt ? 'Seen' : message.deliveredAt ? 'Delivered' : 'Sent';
                   const devotion = message.kind === 'devotion' ? message.meta?.devotion : null;
                   const contact = message.kind === 'contact' ? message.meta?.contact : null;
+                  const storyReply = message.kind === 'story' ? message.meta?.story : null;
                   const callLog = message.kind === 'call' ? message.meta?.call : null;
                   const voiceLoaded = voiceMessageId === message.id;
                   const voiceTotal = Number(message.meta?.voice?.duration)
@@ -2986,6 +3067,7 @@ export function ChatApp({ token, user, onUserChange }) {
                             </button>
                           )}
                           {devotion && <DevotionCard devotion={devotion} mine={mine} />}
+                          {storyReply && <StoryReplyCard story={storyReply} mine={mine} />}
                           {contact && <ContactCard contact={contact} mine={contact.id === user.id} />}
                           {callLog && <CallLog call={callLog} mine={mine} onCall={() => startCall(callLog.type === 'video')} />}
                           {message.kind === 'voice' && message.file && (
@@ -3583,30 +3665,17 @@ export function ChatApp({ token, user, onUserChange }) {
       )}
       {callOverlay}
       {call && callMinimized && (
-        <div className={`call-mini call-mini-${call.status}`}>
-          <button type="button" className="call-mini-main" onClick={() => setCallMinimized(false)} aria-label="Expand call">
-            <Avatar user={call.peer} size={30} />
-            <span>
-              <strong>{call.peer?.name || 'Someone'}</strong>
-              <small>
-                {call.status === 'active'
-                  ? `On call · ${formatCallDuration((Date.now() - (call.connectedAt || Date.now())) / 1000)}`
-                  : call.status === 'outgoing'
-                    ? 'Calling…'
-                    : call.status === 'reconnecting'
-                      ? 'Reconnecting…'
-                      : 'Incoming call'}
-              </small>
-            </span>
-            <Maximize2 size={15} />
-          </button>
-          <button type="button" className="call-mini-btn" onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>
-            {muted ? <MicOff size={17} /> : <Mic size={17} />}
-          </button>
-          <button type="button" className="call-mini-btn end" onClick={() => cleanupCall(true, 'hangup')} aria-label="End call">
-            <PhoneOff size={18} />
-          </button>
-        </div>
+        <CallMini
+          call={call}
+          muted={muted}
+          cameraOff={cameraOff}
+          onExpand={() => setCallMinimized(false)}
+          onMute={toggleMute}
+          onCamera={toggleCamera}
+          onEnd={() => cleanupCall(true, 'hangup')}
+          remoteVideoRef={remoteVideoRef}
+          localVideoRef={localVideoRef}
+        />
       )}
       {actionMessage && !customReactionOpen && (
         <div className="sheet-scrim" onMouseDown={() => setActionMessage(null)}>
@@ -3687,7 +3756,7 @@ export function ChatApp({ token, user, onUserChange }) {
         </div>
       )}
 
-      {devotionOpen && <DevotionModal onClose={() => setDevotionOpen(false)} onSend={shareDevotion} />}
+      {devotionOpen && <DevotionModal onClose={() => setDevotionOpen(false)} onSend={shareDevotion} onStory={shareDevotionToStory} />}
       {forwarding && <ForwardModal message={forwarding} conversations={conversations} onClose={() => setForwarding(null)} onForward={forwardMessage} />}
 
       {contactOpen && (
@@ -3722,10 +3791,15 @@ export function ChatApp({ token, user, onUserChange }) {
 
       {storyComposer && (
         <StoryComposer
+          key={storyDraft ? 'story-draft' : 'story-composer'}
           user={user}
           buddies={storyBuddies}
-          onClose={() => setStoryComposer(false)}
-          onCreated={(story) => setStories((current) => [story, ...current])}
+          initial={storyDraft}
+          onClose={() => { setStoryComposer(false); setStoryDraft(null); }}
+          onCreated={(story) => {
+            setStories((current) => [story, ...current]);
+            setStoryDraft(null);
+          }}
         />
       )}
       {storyView && (
@@ -3735,6 +3809,9 @@ export function ChatApp({ token, user, onUserChange }) {
             user={user}
             startIndex={storyView.index}
             onClose={() => setStoryView(null)}
+            onReply={replyToStory}
+            onStartChat={startStoryChat}
+            onReactionsChange={updateStoryReactions}
             onDelete={async (story) => {
               try {
                 await api(`/api/stories/${story.id}`, { method: 'DELETE' });
@@ -4037,6 +4114,155 @@ function Attachment({ message, conversation, userId, onOpenMedia }) {
       <span><strong>{file.name}</strong><small>{formatBytes(file.size)}</small></span>
       <Download size={16} />
     </a>
+  );
+}
+
+function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, remoteVideoRef, localVideoRef }) {
+  const rootRef = useRef(null);
+  const dragRef = useRef(null);
+  const remoteAudioRef = useRef(null);
+  const [dragging, setDragging] = useState(false);
+  const [position, setPosition] = useState(() => {
+    try {
+      const saved = JSON.parse(storage.getItem('skychat.callMiniPos') || 'null');
+      if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) return saved;
+    } catch { /* use the default position */ }
+    return {
+      x: Math.max(12, window.innerWidth - 230),
+      y: Math.max(12, window.innerHeight - 190),
+    };
+  });
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (call.status !== 'active' || !call.connectedAt) {
+      setElapsed(0);
+      return undefined;
+    }
+    const tick = () => setElapsed(Math.max(0, Math.round((Date.now() - call.connectedAt) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [call.status, call.connectedAt]);
+
+  useEffect(() => {
+    const element = remoteAudioRef.current;
+    if (!element) return;
+    if (call.remoteStream) {
+      element.srcObject = call.remoteStream;
+      element.play()?.catch(() => {});
+    } else {
+      element.srcObject = null;
+    }
+  }, [call.remoteStream]);
+
+  useEffect(() => {
+    const element = remoteVideoRef.current;
+    if (!element) return;
+    if (call.video && call.remoteStream) {
+      element.srcObject = call.remoteStream;
+      element.play()?.catch(() => {});
+    } else {
+      element.srcObject = null;
+    }
+  }, [call.remoteStream, call.video, remoteVideoRef]);
+
+  useEffect(() => {
+    const element = localVideoRef.current;
+    if (!element) return;
+    if (call.video && call.localStream) {
+      element.srcObject = call.localStream;
+      element.play()?.catch(() => {});
+    } else {
+      element.srcObject = null;
+    }
+  }, [call.localStream, call.video, localVideoRef]);
+
+  useEffect(() => {
+    const onResize = () => {
+      setPosition((current) => ({
+        x: Math.min(current.x, Math.max(8, window.innerWidth - 220)),
+        y: Math.min(current.y, Math.max(8, window.innerHeight - 170)),
+      }));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const startDrag = (event) => {
+    if (event.target.closest('button')) return;
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    event.preventDefault();
+    dragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      startLeft: position.x,
+      startTop: position.y,
+      width: rect.width,
+      height: rect.height,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setDragging(true);
+  };
+
+  const moveDrag = (event) => {
+    if (!dragRef.current) return;
+    const { startX, startY, startLeft, startTop, width, height } = dragRef.current;
+    setPosition({
+      x: Math.min(Math.max(8, window.innerWidth - width - 8), Math.max(8, startLeft + event.clientX - startX)),
+      y: Math.min(Math.max(8, window.innerHeight - height - 8), Math.max(8, startTop + event.clientY - startY)),
+    });
+  };
+
+  const endDrag = (event) => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setDragging(false);
+    storage.setItem('skychat.callMiniPos', JSON.stringify(position));
+    try { event.currentTarget.releasePointerCapture?.(event.pointerId); } catch { /* pointer capture may already be released */ }
+  };
+
+  const status = call.status === 'active'
+    ? `On call · ${formatCallDuration(elapsed)}`
+    : call.status === 'outgoing'
+      ? 'Calling…'
+      : call.status === 'reconnecting'
+        ? 'Reconnecting…'
+        : 'Incoming call';
+
+  return (
+    <div
+      ref={rootRef}
+      className={`call-mini ${call.video ? 'call-mini-video' : 'call-mini-audio'} ${dragging ? 'dragging' : ''}`}
+      style={{ left: position.x, top: position.y }}
+      onPointerDown={startDrag}
+      onPointerMove={moveDrag}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+    >
+      <audio ref={remoteAudioRef} className="call-mini-audio-stream" autoPlay playsInline />
+      {call.video && <video ref={remoteVideoRef} className="call-mini-remote" autoPlay playsInline muted disablePictureInPicture />}
+      {call.video && call.localVideo && <video ref={localVideoRef} className={`call-mini-local ${cameraOff ? 'hidden-video' : ''}`} autoPlay playsInline muted />}
+      {!call.video && <div className="call-mini-avatar"><Avatar user={call.peer} size={44} /></div>}
+      <div className="call-mini-shade" />
+      <div className="call-mini-info">
+        <strong>{call.peer?.name || 'Someone'}</strong>
+        <small>{status}</small>
+      </div>
+      <div className="call-mini-actions">
+        <button type="button" className="call-mini-btn" onClick={onExpand} aria-label="Expand call"><Maximize2 size={20} /></button>
+        <button type="button" className={`call-mini-btn ${muted ? 'off' : ''}`} onClick={onMute} aria-label={muted ? 'Unmute' : 'Mute'}>
+          {muted ? <MicOff size={20} /> : <Mic size={20} />}
+        </button>
+        {call.video && (
+          <button type="button" className={`call-mini-btn ${cameraOff ? 'off' : ''}`} onClick={onCamera} aria-label={cameraOff ? 'Turn camera on' : 'Turn camera off'}>
+            {cameraOff ? <VideoOff size={20} /> : <Video size={20} />}
+          </button>
+        )}
+        <button type="button" className="call-mini-btn end" onClick={onEnd} aria-label="End call"><PhoneOff size={20} /></button>
+      </div>
+    </div>
   );
 }
 

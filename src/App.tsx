@@ -72,8 +72,16 @@ function Root({ account }: { account: SkyAccount }) {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
       const setting = state.settings.theme ?? 'light';
-      const theme = setting === 'system' ? (media.matches ? 'dark' : 'light') : setting;
+      const theme = setting === 'system'
+        ? (media.matches ? 'dark' : 'light')
+        : setting === 'black'
+          ? 'dark'
+          : setting === 'gray' || setting === 'love'
+            ? 'light'
+            : setting;
       document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.skin = setting === 'black' || setting === 'gray' || setting === 'love' ? setting : 'sky';
+      document.documentElement.dataset.appTheme = setting;
       document.documentElement.style.colorScheme = theme;
     };
     apply();

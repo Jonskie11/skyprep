@@ -292,7 +292,7 @@ export function BuddyQrPanel({ user, onScanned }) {
   );
 }
 
-export function DevotionModal({ onClose, onSend }) {
+export function DevotionModal({ onClose, onSend, onStory }) {
   const [tab, setTab] = useState('today');
   const [fields, setFields] = useState(() => devotionOfDay());
   const [error, setError] = useState('');
@@ -302,25 +302,27 @@ export function DevotionModal({ onClose, onSend }) {
   const custom = tab === 'own';
   const valid = fields.ref.trim() && fields.title.trim() && fields.text.trim();
 
+  const payload = () => ({
+    body: `Shared a devotion: ${fields.title.trim()} — ${fields.ref.trim()}`,
+    kind: 'devotion',
+    meta: {
+      devotion: {
+        ref: fields.ref.trim(),
+        title: fields.title.trim(),
+        text: fields.text.trim(),
+        body: fields.body?.trim() || '',
+        prayer: fields.prayer?.trim() || '',
+        custom,
+      },
+    },
+  });
+
   const send = () => {
     if (!valid) {
       setError('Add a verse reference, a title, and the verse text.');
       return;
     }
-    onSend({
-      body: `Shared a devotion: ${fields.title.trim()} — ${fields.ref.trim()}`,
-      kind: 'devotion',
-      meta: {
-        devotion: {
-          ref: fields.ref.trim(),
-          title: fields.title.trim(),
-          text: fields.text.trim(),
-          body: fields.body?.trim() || '',
-          prayer: fields.prayer?.trim() || '',
-          custom,
-        },
-      },
-    });
+    onSend(payload());
   };
 
   return (
@@ -413,9 +415,16 @@ export function DevotionModal({ onClose, onSend }) {
           >
             {copied ? <Check size={14} /> : <Copy size={14} />} Copy
           </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!valid}>
-            <Send size={14} /> Share in chat
-          </button>
+          <div className="row gap-8">
+            {onStory && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onStory(payload())} disabled={!valid}>
+                <Sparkles size={14} /> Share to story
+              </button>
+            )}
+            <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={!valid}>
+              <Send size={14} /> Share in chat
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -2,7 +2,7 @@ import type { Devotion } from './lib/verses';
 export type ID = string;
 
 export type Accent = 'sky' | 'azure' | 'dawn' | 'mint' | 'rose' | 'violet' | 'sunset' | 'neon';
-export type Theme = 'light' | 'dark' | 'system';
+export type Theme = 'light' | 'dark' | 'system' | 'black' | 'gray' | 'love';
 export type BackgroundTheme = 'clouds' | 'aurora' | 'neon' | 'stars' | 'minimal';
 
 export interface Subject {

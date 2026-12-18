@@ -10,6 +10,7 @@ import {
   Compass,
   Download,
   Globe,
+  Heart,
   Info,
   LogOut,
   MessageCircle,
@@ -66,6 +67,9 @@ import { Modal, SectionHead, Toggle, useToast } from '../components/ui';
 const THEMES: { value: Theme; label: string; icon: typeof Sun; hint: string }[] = [
   { value: 'light', label: 'Light', icon: Sun, hint: 'Bright sky' },
   { value: 'dark', label: 'Dark', icon: Moon, hint: 'Night study' },
+  { value: 'black', label: 'Black', icon: Moon, hint: 'Deep black' },
+  { value: 'gray', label: 'Soft gray', icon: Cloud, hint: 'Quiet graphite' },
+  { value: 'love', label: 'Love', icon: Heart, hint: 'Rose and blush' },
   { value: 'system', label: 'System', icon: Monitor, hint: 'Match device' },
 ];
 
@@ -275,7 +279,7 @@ export function Settings() {
         name: name.trim() || 'Friend',
         examName: examName.trim() || 'My board exam',
         examDate: examDate || null,
-        dailyGoal: Math.min(300, Math.max(1, Math.round(dailyGoal))),
+        dailyGoal: Number.isFinite(dailyGoal) ? Math.max(1, Math.round(dailyGoal)) : 1,
         passingScore: Math.min(100, Math.max(1, Math.round(passingScore))),
       },
     });
@@ -416,7 +420,7 @@ export function Settings() {
                 id="set-goal"
                 type="number"
                 min={1}
-                max={300}
+                step={1}
                 className="input input-sm"
                 style={{ width: 96 }}
                 placeholder="Custom"
@@ -428,7 +432,8 @@ export function Settings() {
                   setDailyGoal(raw === '' || !Number.isFinite(next) ? 0 : next);
                 }}
                 onBlur={() => {
-                  const next = Math.min(300, Math.max(1, Math.round(Number(goalDraft) || dailyGoal || 1)));
+                  const parsed = Math.round(Number(goalDraft));
+                  const next = Number.isFinite(parsed) ? Math.max(1, parsed) : Math.max(1, Math.round(dailyGoal) || 1);
                   setDailyGoal(next);
                   setGoalDraft([10, 20, 30, 50].includes(next) ? '' : String(next));
                 }}

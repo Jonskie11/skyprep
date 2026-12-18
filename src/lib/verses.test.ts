@@ -27,6 +27,15 @@ describe('daily content', () => {
     expect(first).not.toBe(second);
   });
 
+  it('gives different signed-in users different daily devotionals', () => {
+    const date = new Date(2026, 2, 14);
+    const indexes = new Set(
+      ['user-alice', 'user-bob', 'user-carol', 'user-dave'].map((seed) => verseOfDay(date, seed).index)
+    );
+    expect(indexes.size).toBeGreaterThan(1);
+    expect(verseOfDay(date, 'user-alice').index).toBe(verseOfDay(date, 'user-alice').index);
+  });
+
   it('provides a daily pep talk', () => {
     expect(PEP_TALKS.length).toBeGreaterThan(5);
     expect(PEP_TALKS).toContain(pepTalkOfDay(new Date(2026, 2, 14)));

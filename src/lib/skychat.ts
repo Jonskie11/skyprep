@@ -235,12 +235,13 @@ export async function fetchAccount(token: string): Promise<SkyAccount> {
   }
 }
 
-export function chatUrl(theme?: 'light' | 'dark', accent?: string, background?: string): string {
+export function chatUrl(theme?: 'light' | 'dark', accent?: string, background?: string, skin?: string): string {
   const url = new URL(`${SKYCHAT_URL.replace(/\/$/, '')}/`);
   url.searchParams.set('embed', 'skyprep');
   if (typeof window !== 'undefined') url.searchParams.set('parent', window.location.origin);
   if (theme) url.searchParams.set('theme', theme);
   if (accent) url.searchParams.set('accent', accent);
   if (background) url.searchParams.set('background', background);
+  if (skin) url.searchParams.set('skin', skin);
   return url.toString();
 }

@@ -564,10 +564,32 @@ export function devotionFor(verse: Verse, index: number): Devotion {
   };
 }
 
-export function verseOfDay(date: Date = new Date()): { verse: Verse; index: number } {
+function signedInSeed(): string {
+  if (typeof localStorage === 'undefined') return '';
+  try {
+    const raw = localStorage.getItem('skyprep.skychat.session');
+    if (!raw) return '';
+    const user = (JSON.parse(raw) as { user?: { id?: string; email?: string } }).user;
+    return user?.id || user?.email || '';
+  } catch {
+    return '';
+  }
+}
+
+function seedOffset(seed: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % VERSES.length;
+}
+
+export function verseOfDay(date: Date = new Date(), seed = signedInSeed()): { verse: Verse; index: number } {
   const start = new Date(date.getFullYear(), 0, 0);
   const day = Math.floor((date.getTime() - start.getTime()) / 86_400_000);
-  const index = Math.abs(day) % VERSES.length;
+  const offset = seed ? seedOffset(seed) : 0;
+  const index = (Math.abs(day) + offset) % VERSES.length;
   return { verse: VERSES[index], index };
 }
 

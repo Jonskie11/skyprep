@@ -37,6 +37,10 @@ export function DevotionCard({ verse, index }: { verse: Verse; index: number }) 
           }
         />
         <div className="devotion-title">{devotion.title}</div>
+        <div className="devotion-verse">
+          <span className="devotion-verse-ref">{verse.ref}</span>
+          <p>“{generated?.verseText || verse.text}”</p>
+        </div>
         <div className="devotion-steps">
           <div className="devotion-step">
             <span className="devotion-label">1 · Who God is</span>
