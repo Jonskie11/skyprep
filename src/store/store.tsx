@@ -45,7 +45,7 @@ export type Action =
   | { type: 'video/update'; id: string; patch: Partial<VideoItem> }
   | { type: 'video/delete'; id: string }
   | { type: 'study/merge'; subjects: Subject[]; questions: Question[] }
-  | { type: 'study/deletions'; sourceIds: string[]; questionIds: string[] }
+  | { type: 'study/deletions'; sourceIds: string[]; questionIds: string[]; subjectIds?: string[] }
   | { type: 'question/update'; id: string; patch: Partial<Question> }
   | { type: 'question/delete'; id: string }
   | { type: 'bookmark/toggle'; id: string }
@@ -200,26 +200,28 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'video/delete':
       return { ...state, videos: (state.videos ?? []).filter((video) => video.id !== action.id) };
     case 'study/deletions': {
+      let next = state;
+      for (const subjectId of action.subjectIds ?? []) next = removeSubject(next, subjectId);
       const deletedSources = new Set(action.sourceIds);
       const deletedQuestions = new Set(action.questionIds);
-      const questions = state.questions.filter(
+      const questions = next.questions.filter(
         (question) =>
           !deletedQuestions.has(question.id) && !(question.sourceId && deletedSources.has(question.sourceId))
       );
-      const sources = state.sources.filter((source) => !deletedSources.has(source.id));
-      if (questions.length === state.questions.length && sources.length === state.sources.length) return state;
+      const sources = next.sources.filter((source) => !deletedSources.has(source.id));
+      if (questions.length === next.questions.length && sources.length === next.sources.length) return next;
       const valid = new Set(questions.map((question) => question.id));
-      const progress = { ...state.progress };
-      for (const question of state.questions) {
+      const progress = { ...next.progress };
+      for (const question of next.questions) {
         if (!valid.has(question.id)) delete progress[question.id];
       }
       return {
-        ...state,
+        ...next,
         sources,
         questions,
         progress,
-        bookmarks: state.bookmarks.filter((id) => valid.has(id)),
-        attempts: pruneAttempts(state.attempts, valid),
+        bookmarks: next.bookmarks.filter((id) => valid.has(id)),
+        attempts: pruneAttempts(next.attempts, valid),
       };
     }
     case 'study/merge': {
@@ -578,20 +580,23 @@ export function AppProvider({ accountId, children }: { accountId: string; childr
     studySyncBusy.current = true;
     try {
       await flushStudyDeletes();
-      let deletions = { sourceIds: [] as string[], questionIds: [] as string[] };
+      let deletions = { sourceIds: [] as string[], questionIds: [] as string[], subjectIds: [] as string[] };
       try {
         deletions = await pullStudyDeletions();
       } catch {
         // Older servers may not expose the deletion feed; local tombstones still protect this device.
       }
-      if (deletions.sourceIds.length || deletions.questionIds.length) {
+      if (deletions.sourceIds.length || deletions.questionIds.length || deletions.subjectIds.length) {
         dispatch({ type: 'study/deletions', ...deletions });
       }
       const deletedSources = new Set(deletions.sourceIds);
       const deletedQuestions = new Set(deletions.questionIds);
+      const deletedSubjects = new Set(deletions.subjectIds);
       const pushableQuestions = state.questions.filter(
         (question) =>
-          !deletedQuestions.has(question.id) && !(question.sourceId && deletedSources.has(question.sourceId))
+          !deletedSubjects.has(question.subjectId) &&
+          !deletedQuestions.has(question.id) &&
+          !(question.sourceId && deletedSources.has(question.sourceId))
       );
       await pushSubjects(state.subjects);
       await pushQuestions(pushableQuestions);
@@ -603,10 +608,13 @@ export function AppProvider({ accountId, children }: { accountId: string; childr
       ]);
       const localSubjectIds = new Set(state.subjects.map((subject) => subject.id));
       const localQuestionIds = new Set(state.questions.map((question) => question.id));
-      const subjects = remoteSubjects.filter((subject) => subject?.id && !localSubjectIds.has(subject.id));
+      const subjects = remoteSubjects.filter(
+        (subject) => subject?.id && !deletedSubjects.has(subject.id) && !localSubjectIds.has(subject.id)
+      );
       const questions = remoteQuestions.filter(
         (question) =>
           question?.id &&
+          !deletedSubjects.has(question.subjectId) &&
           !localQuestionIds.has(question.id) &&
           !deletedQuestions.has(question.id) &&
           !(question.sourceId && deletedSources.has(question.sourceId)) &&

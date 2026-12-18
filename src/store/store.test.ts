@@ -37,6 +37,24 @@ describe('study deletion sync', () => {
     expect(next.bookmarks).not.toContain(tracked.id);
   });
 
+  it('removes a subject and its material when a subject deletion arrives', () => {
+    const state = createSeedState();
+    const subject = state.subjects[0];
+    const linked = state.questions.filter((question) => question.subjectId === subject.id);
+    expect(linked.length).toBeGreaterThan(0);
+
+    const next = reducer(state, {
+      type: 'study/deletions',
+      sourceIds: [],
+      questionIds: [],
+      subjectIds: [subject.id],
+    });
+
+    expect(next.subjects.some((item) => item.id === subject.id)).toBe(false);
+    expect(next.questions.some((question) => question.subjectId === subject.id)).toBe(false);
+    expect(next.sources.some((source) => source.subjectId === subject.id)).toBe(false);
+  });
+
   it('removes individually deleted questions and their progress', () => {
     const state = createSeedState();
     const question = state.questions[0];

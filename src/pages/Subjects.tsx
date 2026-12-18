@@ -4,6 +4,7 @@ import { AlertTriangle, Pencil, Play, Plus, Trash2, Upload } from 'lucide-react'
 import { useApp } from '../store/store';
 import { SUBJECT_COLORS, SUBJECT_ICONS } from '../store/seed';
 import { subjectStats } from '../lib/stats';
+import { queueSubjectDelete } from '../lib/studySync';
 import { plural, uid } from '../lib/utils';
 import type { Subject } from '../types';
 import { EmptyState, Modal, Progress, SubjectGlyph, SubjectIcon, Toggle, useToast } from '../components/ui';
@@ -351,6 +352,7 @@ export function Subjects() {
               className="btn btn-danger"
               onClick={() => {
                 if (deleting) {
+                  queueSubjectDelete(deleting.id);
                   dispatch({ type: 'subject/delete', id: deleting.id });
                   toast({ title: 'Subject deleted', message: deleting.name, tone: 'bad' });
                   setDeleting(null);

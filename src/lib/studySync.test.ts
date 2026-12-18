@@ -93,19 +93,29 @@ describe('study deletion tombstones', () => {
     expect((await pullQuestions()).map((item) => item.id)).toEqual(['q-2']);
   });
 
+  it('keeps deleted subjects out of pulls when the cloud still has them', async () => {
+    vi.stubGlobal('localStorage', new MemoryStorage());
+    signIn('user-a');
+    state.rows = [{ payload: { id: 'subject-1' } }, { payload: { id: 'subject-2' } }];
+    const { pullSubjects, queueSubjectDelete } = await import('./studySync');
+    queueSubjectDelete('subject-1');
+
+    expect((await pullSubjects()).map((subject) => subject.id)).toEqual(['subject-2']);
+  });
+
   it('flushes tombstones and clears the local queue', async () => {
     vi.stubGlobal('localStorage', new MemoryStorage());
     signIn('user-a');
-    const { flushStudyDeletes, pendingStudyDeletes, queueQuestionDelete, queueSourceDelete } = await import(
-      './studySync'
-    );
+    const { flushStudyDeletes, pendingStudyDeletes, queueQuestionDelete, queueSourceDelete, queueSubjectDelete } =
+      await import('./studySync');
     queueSourceDelete('source-1', ['q-1']);
     queueQuestionDelete('q-2');
+    queueSubjectDelete('subject-1');
 
     await flushStudyDeletes();
 
     expect(state.upserts).toHaveLength(1);
-    expect(state.deletes).toEqual(expect.arrayContaining(['source-1', 'q-1', 'q-2']));
-    expect(pendingStudyDeletes()).toEqual({ sourceIds: [], questionIds: [] });
+    expect(state.deletes).toEqual(expect.arrayContaining(['source-1', 'q-1', 'q-2', 'subject-1']));
+    expect(pendingStudyDeletes()).toEqual({ sourceIds: [], questionIds: [], subjectIds: [] });
   });
 });

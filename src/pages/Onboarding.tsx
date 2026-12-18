@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, Cloud, Plus, Sparkles } from 'lucide-reac
 import { useApp } from '../store/store';
 import { SUBJECT_CATALOG } from '../store/seed';
 import { verseOfDay } from '../lib/verses';
+import { queueSubjectDelete } from '../lib/studySync';
 import { uid } from '../lib/utils';
 import type { Subject } from '../types';
 import { SubjectGlyph } from '../components/ui';
@@ -68,6 +69,9 @@ export function Onboarding() {
         active: true,
         createdAt: new Date().toISOString(),
       });
+    }
+    for (const subject of state.subjects) {
+      if (subject.starter && !selected.includes(subject.name)) queueSubjectDelete(subject.id);
     }
     dispatch({
       type: 'onboarding/complete',

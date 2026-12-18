@@ -60,12 +60,12 @@ function savePendingAiDeletes(ids: string[]): void {
   }
 }
 
-function studyDeleteKey(kind: 'sources' | 'questions'): string | null {
+function studyDeleteKey(kind: 'sources' | 'questions' | 'subjects'): string | null {
   const accountId = loadSession()?.user?.id;
   return accountId ? `${STUDY_DELETE_KEY}.${kind}.${accountId}` : null;
 }
 
-function readStudyDeletes(kind: 'sources' | 'questions'): string[] {
+function readStudyDeletes(kind: 'sources' | 'questions' | 'subjects'): string[] {
   const key = studyDeleteKey(kind);
   if (!key) return [];
   try {
@@ -76,7 +76,7 @@ function readStudyDeletes(kind: 'sources' | 'questions'): string[] {
   }
 }
 
-function writeStudyDeletes(kind: 'sources' | 'questions', ids: string[]): void {
+function writeStudyDeletes(kind: 'sources' | 'questions' | 'subjects', ids: string[]): void {
   const key = studyDeleteKey(kind);
   if (!key) return;
   try {
@@ -86,8 +86,12 @@ function writeStudyDeletes(kind: 'sources' | 'questions', ids: string[]): void {
   }
 }
 
-export function pendingStudyDeletes(): { sourceIds: string[]; questionIds: string[] } {
-  return { sourceIds: readStudyDeletes('sources'), questionIds: readStudyDeletes('questions') };
+export function pendingStudyDeletes(): { sourceIds: string[]; questionIds: string[]; subjectIds: string[] } {
+  return {
+    sourceIds: readStudyDeletes('sources'),
+    questionIds: readStudyDeletes('questions'),
+    subjectIds: readStudyDeletes('subjects'),
+  };
 }
 
 export function queueSourceDelete(sourceId: string, questionIds: string[] = []): void {
@@ -101,6 +105,11 @@ export function queueSourceDelete(sourceId: string, questionIds: string[] = []):
 export function queueQuestionDelete(questionId: string): void {
   if (!questionId) return;
   writeStudyDeletes('questions', [...readStudyDeletes('questions'), questionId]);
+}
+
+export function queueSubjectDelete(subjectId: string): void {
+  if (!subjectId) return;
+  writeStudyDeletes('subjects', [...readStudyDeletes('subjects'), subjectId]);
 }
 
 async function studyClient() {
@@ -134,12 +143,13 @@ async function flushAiDeletes(): Promise<void> {
 }
 
 export async function flushStudyDeletes(): Promise<void> {
-  const { sourceIds, questionIds } = pendingStudyDeletes();
-  if (!sourceIds.length && !questionIds.length) return;
+  const { sourceIds, questionIds, subjectIds } = pendingStudyDeletes();
+  if (!sourceIds.length && !questionIds.length && !subjectIds.length) return;
   const { client, ownerId } = await studyClient();
   const rows = [
     ...sourceIds.map((target_id) => ({ owner_id: ownerId, kind: 'sources', target_id })),
     ...questionIds.map((target_id) => ({ owner_id: ownerId, kind: 'questions', target_id })),
+    ...subjectIds.map((target_id) => ({ owner_id: ownerId, kind: 'subjects', target_id })),
   ];
   await client.from('study_deletions').upsert(rows, { onConflict: 'owner_id,kind,target_id' });
   if (sourceIds.length) {
@@ -148,8 +158,13 @@ export async function flushStudyDeletes(): Promise<void> {
   if (questionIds.length) {
     await client.from('study_questions').delete().in('id', questionIds);
   }
+  if (subjectIds.length) {
+    await client.from('study_questions').delete().in('subject_id', subjectIds);
+    await client.from('study_subjects').delete().in('id', subjectIds);
+  }
   writeStudyDeletes('sources', []);
   writeStudyDeletes('questions', []);
+  writeStudyDeletes('subjects', []);
 }
 
 export interface CloudMaterial {
@@ -168,6 +183,7 @@ export interface CloudMaterial {
 export interface StudyDeletions {
   sourceIds: string[];
   questionIds: string[];
+  subjectIds: string[];
 }
 
 export interface DriveStatus {
@@ -206,10 +222,12 @@ async function signedMaterial(client: ReturnType<typeof tokenClient>, row: Recor
 }
 
 export async function pushSubjects(subjects: Subject[]): Promise<void> {
-  if (!subjects.length) return;
+  const deleted = new Set(pendingStudyDeletes().subjectIds);
+  const live = subjects.filter((subject) => !deleted.has(subject.id));
+  if (!live.length) return;
   const { client, ownerId } = await studyClient();
-  for (let offset = 0; offset < subjects.length; offset += 100) {
-    const rows = subjects.slice(offset, offset + 100).map((subject) => ({
+  for (let offset = 0; offset < live.length; offset += 100) {
+    const rows = live.slice(offset, offset + 100).map((subject) => ({
       id: subject.id,
       owner_id: ownerId,
       name: subject.name,
@@ -254,7 +272,8 @@ export async function pullSubjects(): Promise<Subject[]> {
     .eq('owner_id', ownerId)
     .order('created_at', { ascending: true });
   if (error) throw new Error(error.message);
-  return (data || []).map((row) => row.payload as Subject).filter(Boolean);
+  const deleted = new Set(pendingStudyDeletes().subjectIds);
+  return (data || []).map((row) => row.payload as Subject).filter((subject) => subject && !deleted.has(subject.id));
 }
 
 export async function pullQuestions(): Promise<Question[]> {
@@ -265,15 +284,17 @@ export async function pullQuestions(): Promise<Question[]> {
     .eq('owner_id', ownerId)
     .order('created_at', { ascending: true });
   if (error) throw new Error(error.message);
-  const { sourceIds, questionIds } = pendingStudyDeletes();
+  const { sourceIds, questionIds, subjectIds } = pendingStudyDeletes();
   const deletedSources = new Set(sourceIds);
   const deletedQuestions = new Set(questionIds);
+  const deletedSubjects = new Set(subjectIds);
   return (data || [])
     .map((row) => row.payload as Question)
     .filter(
       (question) =>
         question?.id &&
         !deletedQuestions.has(question.id) &&
+        !deletedSubjects.has(question.subjectId) &&
         !(question.sourceId && deletedSources.has(question.sourceId))
     );
 }
@@ -481,11 +502,13 @@ export async function pullStudyDeletions(): Promise<StudyDeletions> {
   if (error) throw new Error(error.message);
   const sourceIds: string[] = [];
   const questionIds: string[] = [];
+  const subjectIds: string[] = [];
   for (const row of data || []) {
     if (row.kind === 'sources') sourceIds.push(row.target_id);
     if (row.kind === 'questions') questionIds.push(row.target_id);
+    if (row.kind === 'subjects') subjectIds.push(row.target_id);
   }
-  return { sourceIds, questionIds };
+  return { sourceIds, questionIds, subjectIds };
 }
 
 function requireDriveConnection(): DriveConnection {
