@@ -1343,14 +1343,6 @@ button.saved-item-open { cursor: pointer; }
   background: color-mix(in srgb, var(--accent-soft) 84%, transparent); color: var(--accent-ink);
   font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
 }
-.call-relay {
-  margin-top: 12px; border: 1px solid rgba(125, 211, 252, .6);
-  border-radius: 999px; padding: 9px 16px; display: inline-flex; align-items: center; gap: 7px;
-  background: linear-gradient(135deg, #0ea5e9, #0284c7); color: #f0f9ff;
-  font: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer;
-  box-shadow: 0 12px 28px -12px rgba(14, 165, 233, .9);
-}
-.call-relay:hover { transform: translateY(-1px); }
 .call-actions { align-items: center; }
 .call-answer-option { display: flex; flex-direction: column; align-items: center; gap: 7px; }
 .call-answer-option span {

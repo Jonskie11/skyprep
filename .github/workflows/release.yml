@@ -47,7 +47,7 @@ jobs:
 
             - Video calls now reserve a video channel so screen sharing can start mid-call without failing to negotiate.
             - Screen sharing renegotiates automatically when the network or an older peer needs a fresh offer.
-            - If a direct call is blocked by the network, both people get a Join backup button for a Jitsi room tied to that conversation.
+            - If a direct call cannot connect, SkyChat ends it cleanly and shows a retry message instead of opening a third-party relay.
             - Remove for everyone now broadcasts the deletion immediately, even if Realtime misses the database delete event.
             - Nicknames are saved per conversation; the account nickname is clearly labeled as the name shown everywhere.
             - Long profile notes and story notes wrap and remain readable instead of being cut off.

@@ -45,7 +45,6 @@ import {
   PhoneOutgoing,
   Plus,
   QrCode,
-  Radio,
   Reply,
   Save,
   Search,
@@ -85,7 +84,6 @@ import { ProfileNoteComposer } from './ProfileNoteComposer.jsx';
 import { playChatChime, playReactionPop, playTypingTone, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
 import { isActiveNow, presenceLabel, usePresenceClock } from '../presence.js';
 import { APP_THEMES, applyAppTheme, readAppTheme, saveAppTheme } from '../themes.js';
-import { relayUrlFor, trustedRelayUrl } from '../relay.js';
 import { missingSavedIds, removeSavedId, savedMessagesFor, toggleSavedId } from '../savedMessages.js';
 import {
   BuddyQrPanel,
@@ -399,7 +397,6 @@ export function ChatApp({ token, user, onUserChange }) {
   const [storyDraft, setStoryDraft] = useState(null);
   const [storyView, setStoryView] = useState(null);
   const [call, setCall] = useState(null);
-  const [backupCall, setBackupCall] = useState('');
   usePresenceClock();
   const [callMinimized, setCallMinimized] = useState(false);
   const [embeddedActive, setEmbeddedActive] = useState(!embedded);
@@ -1437,15 +1434,6 @@ export function ChatApp({ token, user, onUserChange }) {
       } catch {
         // A stale candidate can arrive after the call ends.
       }
-    });
-    socket.on('call:backup', (payload) => {
-      const current = callRef.current;
-      if (!current || current.group || payload?.conversationId !== current.conversationId) return;
-      const url = trustedRelayUrl(payload.url);
-      if (!url) return;
-      setBackupCall(url);
-      setCallState({ ...current, backupUrl: url });
-      showToast('Your study buddy opened a relay call. Tap Join relay to keep talking.', 7000);
     });
     socket.on('call:end', (payload) => {
       const remoteId = payload?.from?.id || '';
@@ -2533,62 +2521,14 @@ export function ChatApp({ token, user, onUserChange }) {
     setMuted(false);
     setCameraOff(false);
     setCallMinimized(false);
-    setBackupCall('');
     setCallState(null);
   };
 
-  const shareRelayCall = (current = callRef.current) => {
-    if (!current?.conversationId) return '';
-    const url = trustedRelayUrl(current.backupUrl)
-      || relayUrlFor(current.conversationId, current.callId);
-    if (!url) return '';
-    setBackupCall(url);
-    socketRef.current?.emit('call:backup', {
-      conversationId: current.conversationId,
-      url,
-      video: Boolean(current.video),
-    });
-    return url;
-  };
-
-  const joinRelayCall = () => {
-    const current = callRef.current;
-    const url = trustedRelayUrl(backupCall)
-      || trustedRelayUrl(current?.backupUrl)
-      || relayUrlFor(current?.conversationId, current?.callId);
-    if (!url) return;
-    window.open(url, '_blank', 'noopener,noreferrer');
-    showToast('Relay call opened in a new tab. Join there to keep talking.', 6500);
-  };
-
-  const fallBackToRelay = (message) => {
+  const failCall = (message) => {
     const current = callRef.current;
     if (!current || current.status === 'active' || current.group) return;
-    if (current.status === 'failed' && current.backupUrl) return;
-    const url = shareRelayCall(current);
-    if (!url) return;
-    stopRingtone();
-    if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
-    callTimeoutRef.current = 0;
-    pcRef.current?.close();
-    pcRef.current = null;
-    localStreamRef.current?.getTracks().forEach((track) => track.stop());
-    screenStreamRef.current?.getTracks().forEach((track) => track.stop());
-    localStreamRef.current = null;
-    screenStreamRef.current = null;
-    audioSenderRef.current = null;
-    setMuted(false);
-    setCameraOff(false);
-    remoteStreamRef.current = null;
-    setCallState({
-      ...current,
-      status: 'failed',
-      backupUrl: url,
-      localStream: null,
-      localVideo: false,
-      remoteStream: null,
-    });
     showToast(message, 7000);
+    cleanupCall(true, 'failed');
   };
 
   const makePeer = (conversationId) => {
@@ -2626,7 +2566,7 @@ export function ChatApp({ token, user, onUserChange }) {
         setCall((current) => (current ? { ...current, status: 'reconnecting' } : current));
         callRef.current = callRef.current ? { ...callRef.current, status: 'reconnecting' } : callRef.current;
       } else if (pc.connectionState === 'failed') {
-        fallBackToRelay('The direct call could not connect. Use the relay call to keep talking.');
+        failCall('The call could not connect. Check your connection and try again.');
       }
     };
     pcRef.current = pc;
@@ -2945,7 +2885,7 @@ export function ChatApp({ token, user, onUserChange }) {
       callTimeoutRef.current = window.setTimeout(() => {
         const current = callRef.current;
         if (current && current.status !== 'active') {
-          fallBackToRelay('No direct connection yet. Use the relay call to keep talking.');
+          failCall('No connection yet. Check your connection and try again.');
         }
       }, 20000);
     } catch (err) {
@@ -3442,8 +3382,6 @@ export function ChatApp({ token, user, onUserChange }) {
       onCameraDevice={switchCamera}
       onScreenShare={toggleScreenShare}
       screenSharing={Boolean(call.screenSharing)}
-      backupUrl={call.backupUrl || backupCall}
-      onJoinRelay={joinRelayCall}
       remoteVideoRef={remoteVideoRef}
       localVideoRef={localVideoRef}
     />
@@ -5462,7 +5400,7 @@ function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, r
       : call.status === 'reconnecting'
         ? 'Reconnecting…'
         : call.status === 'failed'
-          ? (call.backupUrl ? 'Direct call blocked' : 'Could not connect')
+          ? 'Could not connect'
           : 'Incoming call';
 
   return (
@@ -5500,7 +5438,7 @@ function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, r
   );
 }
 
-function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, onScreenShare, screenSharing, backupUrl, onJoinRelay, remoteVideoRef, localVideoRef }) {
+function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, onScreenShare, screenSharing, remoteVideoRef, localVideoRef }) {
   const incoming = call.status === 'incoming';
   const video = call.video;
   const localVideo = call.localVideo ?? video;
@@ -5566,7 +5504,7 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
       : call.status === 'reconnecting'
         ? 'Reconnecting…'
         : call.status === 'failed'
-          ? (backupUrl ? 'Direct call blocked' : 'Could not connect')
+          ? 'Could not connect'
           : `Connected · ${formatCallDuration(elapsed)}`;
 
   return (
@@ -5607,15 +5545,7 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
               <Video size={15} /> Tap to show video
             </button>
           )}
-          {backupUrl && (
-            <button type="button" className="call-relay" onClick={onJoinRelay}>
-              <Radio size={15} /> {active ? 'Switch to relay call' : 'Join relay call'}
-            </button>
-          )}
-          {backupUrl && !active && (
-            <p className="call-hint">The relay opens in a new tab and works when direct WebRTC is blocked.</p>
-          )}
-          {!video && !active && !backupUrl && <p className="call-hint">{incoming ? 'Answer to start talking' : 'Keep the app open while we connect'}</p>}
+          {!video && !active && <p className="call-hint">{incoming ? 'Answer to start talking' : 'Keep the app open while we connect'}</p>}
           {video && active && !localVideo && !screenSharing && (
             <p className="call-hint call-camera-hint">
               {call.videoError || 'Camera is off on this device — the other person can’t see you.'}
