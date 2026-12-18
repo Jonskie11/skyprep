@@ -2687,6 +2687,8 @@ export function ChatApp({ token, user, onUserChange }) {
         className={`chat-thread ${!mobileList ? 'mobile-show' : ''}`}
         data-chat-theme={chatBg?.preset || undefined}
         data-chat-tone={BACKGROUND_PRESETS.find((item) => item.id === chatBg?.preset)?.tone || undefined}
+        style={backgroundStyle}
+        onPointerMove={handleBackgroundPointer}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -2718,6 +2720,24 @@ export function ChatApp({ token, user, onUserChange }) {
               </div>
               <div className="thread-actions">
                 {!embedded && <span className="pin-badge" title="This chat is locked with your 4-digit PIN."><LockKeyhole size={11} /> PIN protected</span>}
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => void startCall(false)}
+                  aria-label={activeIsGroup ? 'Group voice call' : 'Audio call'}
+                  title={activeIsGroup ? 'Group voice call' : 'Audio call'}
+                >
+                  <Phone size={17} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => void startCall(true)}
+                  aria-label={activeIsGroup ? 'Group video call' : 'Video call'}
+                  title={activeIsGroup ? 'Group video call' : 'Video call'}
+                >
+                  <Video size={18} />
+                </button>
                 <button
                   type="button"
                   className="icon-btn"
@@ -2764,12 +2784,6 @@ export function ChatApp({ token, user, onUserChange }) {
                         </button>
                       )
                     )}
-                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); void startCall(false); }}>
-                      <Phone size={16} /> {activeIsGroup ? 'Group voice call' : 'Audio call'}
-                    </button>
-                    <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); void startCall(true); }}>
-                      <Video size={16} /> {activeIsGroup ? 'Group video call' : 'Video call'}
-                    </button>
                     {activeIsGroup && (
                       <button type="button" role="menuitem" className="thread-menu-danger" onClick={() => void leaveGroup()}>
                         <LogOut size={16} /> Leave group
@@ -2808,11 +2822,9 @@ export function ChatApp({ token, user, onUserChange }) {
             )}
 
             <div
-              className={`messages ${chatBg ? 'has-custom-bg' : ''}`}
+              className="messages"
               data-bg-tone={BACKGROUND_PRESETS.find((item) => item.id === chatBg?.preset)?.tone || undefined}
               ref={messagesRef}
-              style={backgroundStyle}
-              onPointerMove={handleBackgroundPointer}
             >
               {loadingMessages ? (
                 <div className="center-pad"><LoaderCircle size={22} className="spin" /></div>

@@ -793,7 +793,7 @@ body { overflow: hidden; }
 .chat-bg-range small { color: var(--muted); }
 .chat-bg-range input { width: 100%; accent-color: #0ea5e9; }
 .chat-bg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
-.messages.has-custom-bg { background-attachment: local; }
+
 .messages[data-bg-tone="dark"] .thread-empty h2,
 .messages[data-bg-tone="dark"] .thread-empty h3 { color: #eefaff; }
 .messages[data-bg-tone="dark"] .thread-empty p { color: #b9d8e9; }
@@ -1602,3 +1602,22 @@ body.skychat-active .skychat-frame-card { flex: 1; min-width: 0; min-height: 0; 
 }
 
 :root[data-theme="dark"] .group-leave-btn { color: #ff9db4; }
+
+/* The conversation background lives on the whole thread now. Keep the menu
+   above message content and let the header/composer tint with that theme. */
+.thread-head { position: relative; z-index: 30; }
+:root[data-theme] .chat-thread[data-chat-theme] .thread-head,
+:root[data-theme] .chat-thread[data-chat-theme] .composer {
+  background: rgba(255, 255, 255, 0.58);
+  border-color: var(--line);
+  color: var(--ink);
+  backdrop-filter: blur(22px) saturate(115%);
+}
+:root[data-theme] .chat-thread[data-chat-tone="dark"][data-chat-theme] .thread-head,
+:root[data-theme] .chat-thread[data-chat-tone="dark"][data-chat-theme] .composer {
+  background: rgba(4, 12, 20, 0.55);
+}
+:root[data-theme] .chat-thread[data-chat-theme="black"] .thread-head,
+:root[data-theme] .chat-thread[data-chat-theme="black"] .composer {
+  background: rgba(8, 8, 10, 0.58);
+}
