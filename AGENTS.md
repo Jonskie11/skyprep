@@ -121,7 +121,7 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - Contact nicknames are stored per conversation ID (`skychat.nicknames` plus `skychat.nickname.<conversationId>`); the account nickname remains the globally visible name.
 - Story and profile notes no longer truncate at 16/24 characters; the note clouds wrap full text.
 
-### v1.16.8 true per-conversation nicknames (2026-12-18)
+### v1.16.8 true per-conversation nicknames (2026-12-18, superseded by v1.16.9)
 
 - Release build `20261218j` is v1.16.8, Android versionCode 37, cache `skyprep-shell-v89` / `skychat-shell-v41`.
 - `conversation_members.nickname` is the member's own name in one conversation. It is visible to the other people in that conversation and nowhere else. `conversation_nicknames` stores a viewer-private alias for another member in one conversation; RLS only exposes rows where `set_by_user_id = auth.uid()`.
@@ -132,7 +132,7 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 ### v1.16.9 shared chat nicknames and compact notes (2026-12-18)
 
 - Release build `20261218k` is v1.16.9, Android versionCode 38, cache `skyprep-shell-v90` / `skychat-shell-v42`.
-- v1.16.8 originally shipped viewer-private aliases; v1.16.9 replaced that model with shared conversation nicknames. Any member can rename themselves or the other person in a direct chat; both see the same names, but those names never leave the conversation. `conversation_nicknames` and the private-alias code were removed.
+- Chat nicknames are shared inside the conversation, not viewer-private. v1.16.8 originally shipped private aliases; v1.16.9 replaced that model. Any member can rename themselves or the other person in a direct chat; both see the same names, but those names never leave the conversation. `conversation_nicknames` and the private-alias code were removed.
 - `set_conversation_nickname(cid, target_id, nickname)` now updates `conversation_members.nickname` for any member of the caller's conversation. Names are capped at 40 characters and whitespace-collapsed.
 - Conversation-list notes are back to the compact single-line format: 24-character preview, CSS ellipsis, and an inline note pill under the contact name instead of an avatar overlay. The story note preview is capped at 16 characters again. Full notes still open from the profile.
 
