@@ -59,6 +59,14 @@ function readProgress(sessionId: string): { index: number; answers: AnswerMap } 
   }
 }
 
+function writeProgress(sessionId: string, index: number, answers: AnswerMap): void {
+  try {
+    sessionStorage.setItem(progressKey(), JSON.stringify({ sessionId, index, answers }));
+  } catch {
+    // ignore storage limits
+  }
+}
+
 function Stem({ text }: { text: string }) {
   if (!text.includes('_____')) return <>{text}</>;
   const parts = text.split('_____');
@@ -83,6 +91,7 @@ export function SessionPage() {
   const [answers, setAnswers] = useState<AnswerMap>({});
   const [index, setIndex] = useState(0);
   const [now, setNow] = useState(() => Date.now());
+  const [restored, setRestored] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [confirmExit, setConfirmExit] = useState(false);
   const [audioOpen, setAudioOpen] = useState(false);
@@ -90,6 +99,7 @@ export function SessionPage() {
   const questionStart = useRef(Date.now());
   const finishedRef = useRef(false);
   const restoredRef = useRef(false);
+  const answersRef = useRef<AnswerMap>({});
 
   const questions = useMemo(() => {
     if (!session) return [];
@@ -105,38 +115,37 @@ export function SessionPage() {
   const answeredCount = questions.filter((q) => answers[q.id]?.choice != null).length;
 
   useEffect(() => {
-    if (!session || restoredRef.current) return;
+    if (!session || restoredRef.current || !questions.length) return;
     restoredRef.current = true;
     const saved = readProgress(session.id);
     if (saved) {
+      answersRef.current = saved.answers;
       setAnswers(saved.answers);
       setIndex(Math.min(saved.index, Math.max(0, questions.length - 1)));
     }
+    setRestored(true);
   }, [session, questions.length]);
 
   useEffect(() => {
-    if (!session || finishedAttempt) return;
-    try {
-      sessionStorage.setItem(progressKey(), JSON.stringify({ sessionId: session.id, index, answers }));
-    } catch {
-      // ignore
-    }
-  }, [session, index, answers, finishedAttempt]);
+    if (!session || !restored || finishedAttempt) return;
+    writeProgress(session.id, index, answers);
+  }, [session, index, answers, restored, finishedAttempt]);
 
   const deadline = session?.limitSec ? new Date(session.startedAt).getTime() + session.limitSec * 1000 : null;
   const remaining = deadline ? Math.max(0, Math.ceil((deadline - now) / 1000)) : null;
 
   useEffect(() => {
-    if (!deadline || finishedAttempt) return;
+    if (!deadline || !restored || finishedAttempt) return;
     const id = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(id);
-  }, [deadline, finishedAttempt]);
+  }, [deadline, restored, finishedAttempt]);
 
   const submit = useCallback(
     (auto = false, override?: AnswerMap) => {
       if (!session || finishedRef.current) return;
       finishedRef.current = true;
-      const sourceAnswers = override ?? answers;
+      const saved = readProgress(session.id);
+      const sourceAnswers = { ...(saved?.answers ?? {}), ...answersRef.current, ...(override ?? {}) };
       const finishedAt = new Date();
       const items: AttemptItem[] = questions.map((q) => {
         const a = sourceAnswers[q.id];
@@ -175,47 +184,55 @@ export function SessionPage() {
       if (auto) toast({ title: 'Time’s up', message: 'Your exam was submitted automatically.', tone: 'bad' });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [session, questions, answers, dispatch, state.settings.sound, clearSession, toast]
+    [session, questions, dispatch, state.settings.sound, clearSession, toast]
   );
 
   const submitRef = useRef(submit);
   submitRef.current = submit;
 
   useEffect(() => {
-    if (remaining === 0 && !finishedRef.current) submitRef.current(true);
-  }, [remaining]);
+    if (restored && remaining === 0 && !finishedRef.current) submitRef.current(true);
+  }, [restored, remaining]);
 
   const choose = useCallback(
     (choice: number) => {
-      if (!current) return;
-      const already = answers[current.id]?.choice;
+      if (!current || !session) return;
+      const prev = answersRef.current;
+      const already = prev[current.id]?.choice;
       if (!isExam && already != null) return;
       const elapsed = Math.round((Date.now() - questionStart.current) / 1000);
       questionStart.current = Date.now();
-      setAnswers((prev) => ({
+      const next = {
         ...prev,
         [current.id]: {
           choice,
           flagged: prev[current.id]?.flagged ?? false,
           timeSpent: (prev[current.id]?.timeSpent ?? 0) + Math.max(0, elapsed),
         },
-      }));
+      };
+      answersRef.current = next;
+      setAnswers(next);
+      writeProgress(session.id, index, next);
       if (state.settings.sound) playFeedback(choice === current.answer ? 'correct' : 'wrong');
     },
-    [answers, current, isExam, state.settings.sound]
+    [current, index, isExam, session, state.settings.sound]
   );
 
   const toggleFlag = useCallback(() => {
-    if (!current) return;
-    setAnswers((prev) => ({
+    if (!current || !session) return;
+    const prev = answersRef.current;
+    const next = {
       ...prev,
       [current.id]: {
         choice: prev[current.id]?.choice ?? null,
         flagged: !(prev[current.id]?.flagged ?? false),
         timeSpent: prev[current.id]?.timeSpent ?? 0,
       },
-    }));
-  }, [current]);
+    };
+    answersRef.current = next;
+    setAnswers(next);
+    writeProgress(session.id, index, next);
+  }, [current, index, session]);
 
   const goNext = useCallback(() => {
     if (index < questions.length - 1) {
@@ -289,6 +306,7 @@ export function SessionPage() {
           });
           finishedRef.current = false;
           setFinishedAttempt(null);
+          answersRef.current = {};
           setAnswers({});
           setIndex(0);
           questionStart.current = Date.now();
