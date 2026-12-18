@@ -947,7 +947,6 @@ export function ChatApp({ token, user, onUserChange }) {
       }
       setCallState({ ...current, members });
       if (groupPcRef.current.has(joinedId)) return;
-      if (String(user.id) >= String(joinedId)) return;
       const stream = localStreamRef.current;
       if (!stream) return;
       void (async () => {
