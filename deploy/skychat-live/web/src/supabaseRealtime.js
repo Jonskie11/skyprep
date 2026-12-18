@@ -121,7 +121,9 @@ export function connectRealtime({ token = '', user = null } = {}) {
         });
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (payload) => {
-        if (payload.new.body !== payload.old.body || payload.new.edited_at !== payload.old.edited_at) {
+        const changed = ['body', 'edited_at', 'kind', 'deleted_at', 'file_id', 'meta']
+          .some((key) => payload.new[key] !== payload.old[key]);
+        if (changed) {
           emitLater(async () => {
             const message = await fetchMessageById(payload.new.id);
             if (message) emit('message:updated', message);
