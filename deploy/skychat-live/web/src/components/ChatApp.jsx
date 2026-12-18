@@ -2497,7 +2497,7 @@ export function ChatApp({ token, user, onUserChange }) {
           </button>
         </div>
       )}
-      {actionMessage && (
+      {actionMessage && !customReactionOpen && (
         <div className="sheet-scrim" onMouseDown={() => setActionMessage(null)}>
           <div className="message-sheet" onMouseDown={(event) => event.stopPropagation()}>
             <div className="sheet-grip" />
