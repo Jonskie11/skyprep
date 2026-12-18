@@ -132,7 +132,7 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 ### v1.16.9 shared chat nicknames and compact notes (2026-12-18)
 
 - Release build `20261218k` is v1.16.9, Android versionCode 38, cache `skyprep-shell-v90` / `skychat-shell-v42`.
-- Chat nicknames are now shared inside the conversation, not viewer-private. Any member can rename themselves or the other person in a direct chat; both see the same names, but those names never leave the conversation. `conversation_nicknames` and the private-alias code were removed.
+- v1.16.8 originally shipped viewer-private aliases; v1.16.9 replaced that model with shared conversation nicknames. Any member can rename themselves or the other person in a direct chat; both see the same names, but those names never leave the conversation. `conversation_nicknames` and the private-alias code were removed.
 - `set_conversation_nickname(cid, target_id, nickname)` now updates `conversation_members.nickname` for any member of the caller's conversation. Names are capped at 40 characters and whitespace-collapsed.
 - Conversation-list notes are back to the compact single-line format: 24-character preview, CSS ellipsis, and an inline note pill under the contact name instead of an avatar overlay. The story note preview is capped at 16 characters again. Full notes still open from the profile.
 
