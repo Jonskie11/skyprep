@@ -303,9 +303,10 @@ async function callGemini(
   const candidates = body.videoUrl
     ? [
         fastVideoModel,
-        ...VIDEO_MODELS.filter((name) => name !== fastVideoModel),
         fastVideoModel,
-      ].slice(0, 6)
+        fastVideoModel,
+        ...VIDEO_MODELS.filter((name) => name !== fastVideoModel),
+      ].slice(0, 7)
     : [
         ...new Set([
           selectedAvailable ? selected : '',
@@ -317,7 +318,7 @@ async function callGemini(
   const attempts: string[] = [];
   // Search grounding is slow. Leave room to retry the same model without search before the function deadline.
   const requestBody = body.videoUrl
-    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 45_000, 45_000) }
+    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 30_000, 30_000) }
     : body.webSearch
       ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 165_000, 75_000) }
       : body;
