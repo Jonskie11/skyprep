@@ -2,7 +2,7 @@
   "name": "SkyPrep · Board Exam Companion",
   "short_name": "SkyPrep",
   "description": "A calm, offline-first board exam reviewer with practice, timed exams, progress tracking, and daily encouragement.",
-  "start_url": "./",
+  "start_url": "./#/",
   "scope": "./",
   "display": "standalone",
   "background_color": "#e0f2fe",
