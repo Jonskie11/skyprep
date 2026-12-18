@@ -1,14 +1,14 @@
 {
-  "version": "1.16.11",
-  "tag": "v1.16.11",
-  "build": "20261218m",
-  "apk": "SkyPrep-20261218m.apk",
-  "web": "SkyPrep-Web-20261218m.zip",
+  "version": "1.16.12",
+  "tag": "v1.16.12",
+  "build": "20261218n",
+  "apk": "SkyPrep-20261218n.apk",
+  "web": "SkyPrep-Web-20261218n.zip",
   "apkSize": "86 MB",
   "webSize": "75 MB",
-  "desktopVersion": "1.14.1",
-  "desktopWin64": "SkyPrep-Desktop-win64-20261216c.zip",
-  "desktopWin32": "SkyPrep-Desktop-win32-20261216c.zip",
-  "desktopWin64Size": "319.4 MB",
-  "desktopWin32Size": "299.7 MB"
+  "desktopVersion": "1.16.12",
+  "desktopWin64": "SkyPrep-Desktop-win64-20261218n.zip",
+  "desktopWin32": "SkyPrep-Desktop-win32-20261218n.zip",
+  "desktopWin64Size": "321.3 MB",
+  "desktopWin32Size": "301.6 MB"
 }

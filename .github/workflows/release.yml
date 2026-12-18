@@ -45,11 +45,11 @@ jobs:
           body: |
             SkyPrep v${{ steps.release.outputs.version }} was prepared by an AI agent (OpenHands) on behalf of the project owner.
 
-            - Settings now reads `release.json` for APK and Windows download links, so the buttons no longer point at older builds.
-            - Two-way typing indicators stay visible above the chat composer and heartbeat reliably.
-            - Chat keeps your reading position and shows a new-message pill instead of jumping.
-            - Note and story reactions/replies open in the direct conversation.
-            - The APK is rebuilt from the current web bundle with the correct Google sign-in origin baked in.
+            - SkyChat calls now wait for Cloudflare TURN credentials before creating the peer connection, so a cold start cannot fall back to STUN-only.
+            - Direct calls ring for 45 seconds instead of being cancelled after 20 seconds.
+            - The TURN Worker accepts Capacitor origins (`https://localhost`, `http://localhost`, `capacitor://localhost`), so Android calls can fetch relay credentials.
+            - The APK is rebuilt from the current web bundle with Android versionCode 41 and the correct Google sign-in origin baked in.
+            - The Windows x64 and x86 desktop builds are packaged as v1.16.12 and include the same SkyChat call fixes.
             - The full SkyPrep study library, reviewer, timed exam, flashcards, devotionals, Bible reader, assistant, and SkyChat are included.
 
             The APK is a debug build. If an older SkyPrep is installed, uninstall it first before installing this version.
