@@ -45,10 +45,12 @@ jobs:
           body: |
             SkyPrep v${{ steps.release.outputs.version }} was prepared by an AI agent (OpenHands) on behalf of the project owner.
 
-            - Settings now reads `release.json` for APK and Windows download links, so the buttons no longer point at older builds.
-            - Two-way typing indicators stay visible above the chat composer and heartbeat reliably.
-            - Chat keeps your reading position and shows a new-message pill instead of jumping.
-            - Note and story reactions/replies open in the direct conversation.
+            - Video calls now reserve a video channel so screen sharing can start mid-call without failing to negotiate.
+            - Screen sharing renegotiates automatically when the network or an older peer needs a fresh offer.
+            - If a direct call is blocked by the network, both people get a Join backup button for a Jitsi room tied to that conversation.
+            - Remove for everyone now broadcasts the deletion immediately, even if Realtime misses the database delete event.
+            - Nicknames are saved per conversation; the account nickname is clearly labeled as the name shown everywhere.
+            - Long profile notes and story notes wrap and remain readable instead of being cut off.
             - The APK is rebuilt from the current web bundle with the correct Google sign-in origin baked in.
             - The full SkyPrep study library, reviewer, timed exam, flashcards, devotionals, Bible reader, assistant, and SkyChat are included.
 

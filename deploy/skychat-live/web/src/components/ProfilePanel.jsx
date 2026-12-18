@@ -24,7 +24,7 @@ function isActiveNow(lastSeenAt) {
 
 export function NoteCloud({ note, onClick, label = 'Profile note' }) {
   if (!note) return null;
-  const preview = note.length > 24 ? `${note.slice(0, 24)}…` : note;
+  const preview = note;
   if (onClick) {
     return (
       <button

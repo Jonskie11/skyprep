@@ -112,6 +112,15 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - Typing uses the database-backed `conversation_members.typing_at` fallback plus a throttled broadcast. The indicator is pinned above the composer so it stays visible while scrolled.
 - Release build `20261218h` is v1.16.6, Android versionCode 35, cache `skyprep-shell-v87` / `skychat-shell-v39`. The APK and web zip are published under tag `v1.16.6`. The Settings download buttons read the generated `public/release.json`, so they do not go stale between builds.
 
+### v1.16.7 call recovery and per-chat polish (2026-12-18)
+
+- Release build `20261218i` is v1.16.7, Android versionCode 36, cache `skyprep-shell-v88` / `skychat-shell-v40`.
+- SkyChat reserves a `video` transceiver on every call so screen sharing can start mid-call. When an older peer has no video m-line, `toggleScreenShare` adds the track and sends a renegotiation offer; `acceptRenegotiation` rolls back local offers when needed.
+- Direct WebRTC calls still use public STUN only unless `VITE_TURN_URL` is supplied. On ICE failure or no answer, SkyChat keeps the call card open and shares a Jitsi backup room named from the conversation ID; both people get a `Join backup call` button. The event is `call:backup` and is allowed by the private broadcast subscription.
+- `message:deleted` is both a Postgres Changes event and a private broadcast sent by `unsendMessage`, so Remove for everyone updates the other device even if Realtime misses the DELETE row payload. The handler also removes by ID when `payload.old.conversation_id` is absent.
+- Contact nicknames are stored per conversation ID (`skychat.nicknames` plus `skychat.nickname.<conversationId>`); the account nickname remains the globally visible name.
+- Story and profile notes no longer truncate at 16/24 characters; the note clouds wrap full text.
+
 ### Shared SkyChat sign-in (2026-12-17)
 
 - SkyPrep and SkyChat use the same Supabase project but originally used different Supabase storage keys (`skyprep.supabase` vs `skychat.supabase`), so opening SkyChat in its own tab looked signed out. SkyChat now uses `skyprep.supabase`, and its `App.jsx` bootstraps from `skyprep.skychat.session` when opened directly. The iframe handoff also passes the refresh token.

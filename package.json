@@ -2,7 +2,7 @@
   "name": "skyprep",
   "private": true,
   "author": "SkyPrep",
-  "version": "1.16.6",
+  "version": "1.16.7",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 12000",

@@ -42,7 +42,7 @@ export function connectRealtime({ token = '', user = null } = {}) {
     const channel = client.channel(topicFor(conversationId), {
       config: { private: true, broadcast: { self: false } },
     });
-    for (const event of ['typing', 'call:offer', 'call:answer', 'call:ice', 'call:end', 'call:joined']) {
+    for (const event of ['typing', 'message:deleted', 'call:offer', 'call:answer', 'call:ice', 'call:end', 'call:joined', 'call:backup']) {
       channel.on('broadcast', { event }, ({ payload }) => emit(event, payload));
     }
     channel.subscribe();
@@ -185,7 +185,7 @@ export function connectRealtime({ token = '', user = null } = {}) {
         emitLater(() => markConversationRead(payload.conversationId));
         return;
       }
-      if (event === 'typing' || event.startsWith('call:')) {
+      if (event === 'typing' || event === 'message:deleted' || event.startsWith('call:')) {
         if (!ready) {
           pending.push({ event, conversationId: payload.conversationId, payload });
           return;

@@ -166,6 +166,20 @@ function rtcConfiguration() {
   };
 }
 
+function sdpHasVideo(description) {
+  return /^m=video /m.test(description?.sdp || '');
+}
+
+function ensureVideoSender(pc) {
+  let sender = pc.getSenders().find((item) => item.track?.kind === 'video' || item.__skychatVideo);
+  if (!sender) {
+    const transceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
+    sender = transceiver.sender;
+    sender.__skychatVideo = true;
+  }
+  return sender;
+}
+
 const CONVERSATION_CACHE = 'skychat.cache.conversations';
 const MESSAGE_CACHE_PREFIX = 'skychat.cache.messages.';
 const CACHE_LIMIT = 200;
@@ -333,6 +347,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [storyView, setStoryView] = useState(null);
   const [call, setCall] = useState(null);
   const [callMinimized, setCallMinimized] = useState(false);
+  const [backupCall, setBackupCall] = useState('');
   const [embeddedActive, setEmbeddedActive] = useState(!embedded);
   const [cameras, setCameras] = useState([]);
   const [muted, setMuted] = useState(false);
@@ -572,6 +587,53 @@ export function ChatApp({ token, user, onUserChange }) {
     setCall(next);
   };
 
+  const revealRemoteVideo = () => {
+    const current = callRef.current;
+    if (!current || current.video) return;
+    const next = { ...current, video: true };
+    callRef.current = next;
+    setCall((value) => (value ? { ...value, video: true } : value));
+  };
+
+  const acceptRenegotiation = async (pc, payload, remoteId = '') => {
+    const polite = String(user.id) > String(payload.from?.id || '');
+    if (!polite && pc.signalingState !== 'stable') return;
+    if (pc.signalingState !== 'stable') {
+      try { await pc.setLocalDescription({ type: 'rollback' }); } catch { /* peer already moved on */ }
+    }
+    await pc.setRemoteDescription(payload.sdp);
+    const queued = remoteId
+      ? (groupPendingIceRef.current.get(remoteId) || []).splice(0)
+      : pendingIce.current.splice(0);
+    for (const candidate of queued) await pc.addIceCandidate(candidate);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    socketRef.current?.emit('call:answer', {
+      conversationId: payload.conversationId,
+      ...(remoteId ? { to: remoteId } : {}),
+      sdp: pc.localDescription || answer,
+      renegotiate: true,
+    });
+  };
+
+  const negotiateVideo = async (pc, conversationId, remoteId = '') => {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    socketRef.current?.emit('call:offer', {
+      conversationId,
+      ...(remoteId ? {
+        to: remoteId,
+        group: true,
+        groupName: callRef.current?.peer?.name || 'Study group',
+        members: callRef.current?.members || [],
+      } : {}),
+      callId: callRef.current?.callId,
+      sdp: pc.localDescription || offer,
+      video: true,
+      renegotiate: true,
+    });
+  };
+
   const showToast = (message, duration = 3800) => {
     window.clearTimeout(toastTimerRef.current);
     setToast(message);
@@ -707,15 +769,20 @@ export function ChatApp({ token, user, onUserChange }) {
   const saveContactNickname = () => {
     if (!active) return;
     const next = nicknameDraft.trim().replace(/\s+/g, ' ');
+    const conversationId = active.id;
     setContactNicknames((current) => {
       const map = { ...current };
-      if (next) map[active.id] = next;
-      else delete map[active.id];
+      if (next) map[conversationId] = next;
+      else delete map[conversationId];
       storage.setItem(NICKNAMES_KEY, JSON.stringify(map));
+      try {
+        if (next) storage.setItem(`skychat.nickname.${conversationId}`, next);
+        else storage.removeItem(`skychat.nickname.${conversationId}`);
+      } catch { /* private-mode storage can be unavailable */ }
       return map;
     });
     setNicknameOpen(false);
-    showToast(next ? 'Contact nickname saved.' : 'Contact nickname cleared.');
+    showToast(next ? 'Nickname saved for this chat.' : 'Nickname cleared for this chat.');
   };
 
   const signOut = async () => {
@@ -1013,8 +1080,9 @@ export function ChatApp({ token, user, onUserChange }) {
       );
     });
     socket.on('message:deleted', ({ conversationId, messageId }) => {
-      removeCachedMessage(conversationId, messageId);
-      if (conversationId === activeIdRef.current) {
+      const target = conversationId || activeIdRef.current;
+      removeCachedMessage(target, messageId);
+      if (!conversationId || conversationId === activeIdRef.current) {
         setMessages((current) => current.filter((item) => item.id !== messageId));
       }
       if (actionMessageRef.current?.id === messageId) setActionMessage(null);
@@ -1096,7 +1164,13 @@ export function ChatApp({ token, user, onUserChange }) {
       const current = callRef.current;
       if (current?.group && current.status === 'active' && payload.group && payload.conversationId === current.conversationId) {
         const remoteId = payload.from?.id || '';
-        if (!remoteId || groupPcRef.current.has(remoteId)) return;
+        if (!remoteId) return;
+        const existing = groupPcRef.current.get(remoteId);
+        if (existing) {
+          void acceptRenegotiation(existing, payload, remoteId)
+            .catch((err) => showToast(`Could not refresh that group call: ${err.message}`));
+          return;
+        }
         const stream = localStreamRef.current;
         if (!stream) return;
         void (async () => {
@@ -1104,7 +1178,7 @@ export function ChatApp({ token, user, onUserChange }) {
             const pc = makeGroupPeer(payload.conversationId, remoteId);
             stream.getTracks().forEach((track) => pc.addTrack(track, stream));
             groupAudioSendersRef.current.set(remoteId, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
-            if (payload.video && !stream.getVideoTracks().length) pc.addTransceiver('video', { direction: 'recvonly' });
+            if (sdpHasVideo(payload.sdp) && !stream.getVideoTracks().length) ensureVideoSender(pc);
             await pc.setRemoteDescription(payload.sdp);
             const queued = groupPendingIceRef.current.get(remoteId) || [];
             for (const candidate of queued.splice(0)) await pc.addIceCandidate(candidate);
@@ -1119,6 +1193,11 @@ export function ChatApp({ token, user, onUserChange }) {
             showToast(`Could not join that group call: ${err.message}`);
           }
         })();
+        return;
+      }
+      if (current && !current.group && payload.renegotiate && pcRef.current) {
+        void acceptRenegotiation(pcRef.current, payload)
+          .catch((err) => showToast(`Could not refresh the call: ${err.message}`));
         return;
       }
       if (current) {
@@ -1184,7 +1263,7 @@ export function ChatApp({ token, user, onUserChange }) {
           const pc = makeGroupPeer(current.conversationId, joinedId);
           stream.getTracks().forEach((track) => pc.addTrack(track, stream));
           groupAudioSendersRef.current.set(joinedId, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
-          if (current.video && !stream.getVideoTracks().length) pc.addTransceiver('video', { direction: 'recvonly' });
+          if (!stream.getVideoTracks().length) ensureVideoSender(pc);
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
           socket.emit('call:offer', {
@@ -1239,6 +1318,12 @@ export function ChatApp({ token, user, onUserChange }) {
       } catch {
         // A stale candidate can arrive after the call ends.
       }
+    });
+    socket.on('call:backup', (payload) => {
+      const current = callRef.current;
+      if (!current || payload?.conversationId !== current.conversationId || !payload?.url) return;
+      setBackupCall(payload.url);
+      showToast('Your study buddy opened a backup call. Tap Join backup.', 6000);
     });
     socket.on('call:end', (payload) => {
       const remoteId = payload?.from?.id || '';
@@ -2309,6 +2394,7 @@ export function ChatApp({ token, user, onUserChange }) {
     setMuted(false);
     setCameraOff(false);
     setCallMinimized(false);
+    setBackupCall('');
     setCallState(null);
   };
 
@@ -2327,6 +2413,11 @@ export function ChatApp({ token, user, onUserChange }) {
       const tracks = event.streams[0]?.getTracks() || (event.track ? [event.track] : []);
       for (const track of tracks) {
         if (!stream.getTracks().some((existing) => existing.id === track.id)) stream.addTrack(track);
+        if (track.kind === 'video' && !track.__skychatReveal) {
+          track.__skychatReveal = true;
+          if (track.muted) track.addEventListener('unmute', revealRemoteVideo, { once: true });
+          else revealRemoteVideo();
+        }
       }
       if (!stream.getTracks().length) return;
       remoteStreamRef.current = stream;
@@ -2341,8 +2432,14 @@ export function ChatApp({ token, user, onUserChange }) {
         setCall((current) => (current ? { ...current, status: 'reconnecting' } : current));
         callRef.current = callRef.current ? { ...callRef.current, status: 'reconnecting' } : callRef.current;
       } else if (pc.connectionState === 'failed') {
-        showToast('The call could not connect. Try again, or switch one device to mobile data.');
-        cleanupCall(true, 'failed');
+        const current = callRef.current;
+        if (current) {
+          stopRingtone();
+          setCallState({ ...current, status: 'failed' });
+          void logCall(current, 'failed', 0);
+          shareBackupCall();
+        }
+        showToast('This network blocked the direct call. Tap Join backup to keep talking.', 7000);
       }
     };
     pcRef.current = pc;
@@ -2368,6 +2465,15 @@ export function ChatApp({ token, user, onUserChange }) {
       const tracks = event.streams[0]?.getTracks() || (event.track ? [event.track] : []);
       for (const track of tracks) {
         if (!stream.getTracks().some((existing) => existing.id === track.id)) stream.addTrack(track);
+        if (track.kind === 'video' && !track.__skychatReveal) {
+          track.__skychatReveal = true;
+          const reveal = () => {
+            const latest = callRef.current;
+            if (latest && !latest.video) setCallState({ ...latest, video: true });
+          };
+          if (track.muted) track.addEventListener('unmute', reveal, { once: true });
+          else reveal();
+        }
       }
       if (!stream.getTracks().length) return;
       const remoteStreams = { ...(current.remoteStreams || {}), [remoteId]: stream };
@@ -2550,7 +2656,7 @@ export function ChatApp({ token, user, onUserChange }) {
         const pc = makeGroupPeer(active.id, member.id);
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
         groupAudioSendersRef.current.set(member.id, pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null);
-        if (video && !localVideo) pc.addTransceiver('video', { direction: 'recvonly' });
+        if (!stream.getVideoTracks().length) ensureVideoSender(pc);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         socketRef.current?.emit('call:offer', {
@@ -2566,9 +2672,12 @@ export function ChatApp({ token, user, onUserChange }) {
       }
       if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
       callTimeoutRef.current = window.setTimeout(() => {
-        if (callRef.current?.status !== 'active') {
-          showToast('No answer. The group call was cancelled.');
-          cleanupCall(true, 'timeout');
+        const current = callRef.current;
+        if (current && current.status !== 'active') {
+          stopRingtone();
+          setCallState({ ...current, status: 'failed' });
+          shareBackupCall();
+          showToast('No answer yet. You can wait, hang up, or tap Join backup.', 7000);
         }
       }, 45000);
     } catch (err) {
@@ -2599,7 +2708,7 @@ export function ChatApp({ token, user, onUserChange }) {
       const pc = makePeer(active.id);
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
       audioSenderRef.current = pc.getSenders().find((sender) => sender.track?.kind === 'audio') || null;
-      if (video && !localVideo) pc.addTransceiver('video', { direction: 'recvonly' });
+      if (!stream.getVideoTracks().length) ensureVideoSender(pc);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       callLogDoneRef.current = false;
@@ -2626,9 +2735,12 @@ export function ChatApp({ token, user, onUserChange }) {
       });
       if (callTimeoutRef.current) window.clearTimeout(callTimeoutRef.current);
       callTimeoutRef.current = window.setTimeout(() => {
-        if (callRef.current?.status !== 'active') {
-          showToast('No answer. The call was cancelled.');
-          cleanupCall(true, 'timeout');
+        const current = callRef.current;
+        if (current && current.status !== 'active') {
+          stopRingtone();
+          setCallState({ ...current, status: 'failed' });
+          shareBackupCall();
+          showToast('No answer yet. You can wait, hang up, or tap Join backup.', 7000);
         }
       }, 45000);
     } catch (err) {
@@ -2664,6 +2776,7 @@ export function ChatApp({ token, user, onUserChange }) {
         ? makeGroupPeer(incoming.conversationId, incoming.callerId)
         : makePeer(incoming.conversationId);
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      if (sdpHasVideo(incoming.sdp) && !stream.getVideoTracks().length) ensureVideoSender(pc);
       const sender = pc.getSenders().find((item) => item.track?.kind === 'audio') || null;
       if (groupCall) groupAudioSendersRef.current.set(incoming.callerId, sender);
       else audioSenderRef.current = sender;
@@ -2796,12 +2909,21 @@ export function ChatApp({ token, user, onUserChange }) {
     const audio = localStreamRef.current?.getAudioTracks() || [];
     const next = new MediaStream([...(cameraTrack ? [cameraTrack] : []), ...audio]);
     localStreamRef.current = next;
-    if (callRef.current) setCallState({ ...callRef.current, screenSharing: false, localStream: next });
+    if (callRef.current) {
+      setCallState({
+        ...callRef.current,
+        video: Boolean(cameraStreamRef.current?.getVideoTracks().length),
+        screenSharing: false,
+        localStream: next,
+      });
+    }
   };
 
   const toggleScreenShare = async () => {
-    const pcs = groupPcRef.current.size ? [...groupPcRef.current.values()] : [pcRef.current].filter(Boolean);
-    if (!pcs.length || !navigator.mediaDevices?.getDisplayMedia) {
+    const peers = groupPcRef.current.size
+      ? [...groupPcRef.current.entries()].map(([remoteId, pc]) => ({ pc, remoteId }))
+      : (pcRef.current ? [{ pc: pcRef.current, remoteId: '' }] : []);
+    if (!peers.length || !navigator.mediaDevices?.getDisplayMedia) {
       showToast('Screen sharing is not supported in this browser.');
       return;
     }
@@ -2814,11 +2936,13 @@ export function ChatApp({ token, user, onUserChange }) {
       const screen = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
       const track = screen.getVideoTracks()[0];
       if (!track) throw new Error('No screen was selected.');
-      for (const pc of pcs) {
+      const needsOffer = [];
+      for (const { pc } of peers) {
         let sender = pc.getSenders().find((item) => item.track?.kind === 'video' || item.__skychatVideo);
         if (!sender) {
           sender = pc.addTrack(track, screen);
           sender.__skychatVideo = true;
+          needsOffer.push(pc);
         } else {
           sender.__skychatVideo = true;
           await sender.replaceTrack(track);
@@ -2829,11 +2953,42 @@ export function ChatApp({ token, user, onUserChange }) {
       const audio = localStreamRef.current?.getAudioTracks() || [];
       const next = new MediaStream([track, ...audio]);
       localStreamRef.current = next;
-      if (callRef.current) setCallState({ ...callRef.current, screenSharing: true, localStream: next });
+      if (callRef.current) setCallState({ ...callRef.current, video: true, screenSharing: true, localStream: next });
+      const conversationId = callRef.current?.conversationId || activeId;
+      for (const { pc, remoteId } of peers) {
+        if (!needsOffer.includes(pc)) continue;
+        void negotiateVideo(pc, conversationId, remoteId)
+          .catch((err) => showToast(`Could not send the screen: ${err.message}`));
+      }
       showToast('Screen sharing started.', 2200);
     } catch (err) {
       if (err?.name !== 'NotAllowedError') showToast(`Could not share screen: ${err.message}`);
     }
+  };
+
+  const shareBackupCall = () => {
+    const current = callRef.current;
+    if (!current?.conversationId) return '';
+    const room = `SkyPrepCall-${String(current.conversationId).replace(/[^a-zA-Z0-9]/g, '')}`;
+    const url = `https://meet.jit.si/${room}`;
+    setBackupCall(url);
+    socketRef.current?.emit('call:backup', {
+      conversationId: current.conversationId,
+      url,
+      video: Boolean(current.video),
+    });
+    return url;
+  };
+
+  const startBackupCall = () => {
+    const url = shareBackupCall();
+    if (!url) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
+    showToast('Backup call opened. Your study buddy gets a Join backup button.', 6000);
+  };
+
+  const joinBackupCall = () => {
+    if (backupCall) window.open(backupCall, '_blank', 'noopener,noreferrer');
   };
 
   useEffect(() => {
@@ -2932,6 +3087,7 @@ export function ChatApp({ token, user, onUserChange }) {
       removeCachedMessage(activeId, message.id);
       setMessages((current) => current.filter((item) => item.id !== message.id));
       setActionMessage(null);
+      socketRef.current?.emit('message:deleted', { conversationId: activeId, messageId: message.id });
       loadConversations();
       showToast('Message unsent.');
     } catch (err) {
@@ -3105,6 +3261,9 @@ export function ChatApp({ token, user, onUserChange }) {
       screenSharing={Boolean(call.screenSharing)}
       remoteVideoRef={remoteVideoRef}
       localVideoRef={localVideoRef}
+      backupUrl={backupCall}
+      onBackup={startBackupCall}
+      onJoinBackup={joinBackupCall}
     />
   ) : null;
 
@@ -3158,7 +3317,8 @@ export function ChatApp({ token, user, onUserChange }) {
               </div>
             </div>
             <div className="profile-nickname">
-              <label className="label" htmlFor="skychat-nickname">Nickname</label>
+              <label className="label" htmlFor="skychat-nickname">Account nickname</label>
+              <div className="tiny muted" style={{ marginBottom: 6 }}>Shown in every chat. For a private name, use Contact nickname inside one chat.</div>
               <input
                 id="skychat-nickname"
                 className="input profile-nickname-input"
@@ -4344,7 +4504,7 @@ export function ChatApp({ token, user, onUserChange }) {
           <div className="modal nickname-modal" onMouseDown={(event) => event.stopPropagation()}>
             <div className="modal-head">
               <div>
-                <span className="eyebrow">Only on this device</span>
+                <span className="eyebrow">This conversation only</span>
                 <h2>Set a nickname</h2>
               </div>
               <button type="button" className="icon-btn" onClick={() => setNicknameOpen(false)} aria-label="Close">
@@ -4352,7 +4512,7 @@ export function ChatApp({ token, user, onUserChange }) {
               </button>
             </div>
             <div className="modal-body">
-              <p className="muted nickname-help">Give {activePeer?.name || 'your study buddy'} a name that feels personal. They will not see it.</p>
+              <p className="muted nickname-help">This name is saved only for this chat. Other conversations keep {activePeer?.name || 'your study buddy'}&apos;s own name. They will not see it.</p>
               <label className="field">
                 <span className="label"><Pencil size={13} /> Nickname</span>
                 <input
@@ -5033,7 +5193,9 @@ function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, r
       ? 'Calling…'
       : call.status === 'reconnecting'
         ? 'Reconnecting…'
-        : 'Incoming call';
+        : call.status === 'failed'
+          ? 'Could not connect'
+          : 'Incoming call';
 
   return (
     <div
@@ -5070,7 +5232,7 @@ function CallMini({ call, muted, cameraOff, onExpand, onMute, onCamera, onEnd, r
   );
 }
 
-function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, onScreenShare, screenSharing, remoteVideoRef, localVideoRef }) {
+function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMute, onCamera, onMinimize, cameras, onCameraDevice, onScreenShare, screenSharing, remoteVideoRef, localVideoRef, backupUrl, onBackup, onJoinBackup }) {
   const incoming = call.status === 'incoming';
   const video = call.video;
   const localVideo = call.localVideo ?? video;
@@ -5135,7 +5297,9 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
       ? 'Calling…'
       : call.status === 'reconnecting'
         ? 'Reconnecting…'
-        : `Connected · ${formatCallDuration(elapsed)}`;
+        : call.status === 'failed'
+          ? 'Could not connect'
+          : `Connected · ${formatCallDuration(elapsed)}`;
 
   return (
     <div className="call-scrim">
@@ -5146,8 +5310,8 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
         ) : video && (
           <>
             <video ref={remoteVideoRef} className="call-remote" autoPlay playsInline muted disablePictureInPicture />
-            {localVideo ? (
-              <video ref={localVideoRef} className={`call-local ${cameraOff ? 'hidden-video' : ''}`} autoPlay playsInline muted />
+            {localVideo || screenSharing ? (
+              <video ref={localVideoRef} className={`call-local ${cameraOff && !screenSharing ? 'hidden-video' : ''}`} autoPlay playsInline muted />
             ) : (
               <div className="call-local call-local-off">
                 <VideoOff size={18} />
@@ -5176,10 +5340,15 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
             </button>
           )}
           {!video && !active && <p className="call-hint">{incoming ? 'Answer to start talking' : 'Keep the app open while we connect'}</p>}
-          {video && active && !localVideo && (
+          {video && active && !localVideo && !screenSharing && (
             <p className="call-hint call-camera-hint">
               {call.videoError || 'Camera is off on this device — the other person can’t see you.'}
             </p>
+          )}
+          {backupUrl && (
+            <button type="button" className="call-backup" onClick={onJoinBackup}>
+              <Video size={15} /> Join backup call
+            </button>
           )}
           {video && localVideo && !incoming && cameras?.length > 0 && (
             <label className="call-camera-picker">
@@ -5231,7 +5400,8 @@ function CallOverlay({ call, muted, cameraOff, onAccept, onDecline, onEnd, onMut
             <>
               <button type="button" className={`call-btn ${muted ? 'off' : ''}`} onClick={onMute} aria-label="Mute">{muted ? <MicOff size={21} /> : <Mic size={21} />}</button>
               {video && <button type="button" className={`call-btn ${cameraOff ? 'off' : ''}`} onClick={onCamera} aria-label="Camera">{cameraOff ? <VideoOff size={21} /> : <Video size={21} />}</button>}
-              {video && <button type="button" className={`call-btn ${screenSharing ? 'off' : ''}`} onClick={onScreenShare} aria-label="Share screen">{screenSharing ? <MonitorOff size={21} /> : <Monitor size={21} />}</button>}
+              <button type="button" className={`call-btn ${screenSharing ? 'off' : ''}`} onClick={onScreenShare} aria-label="Share screen">{screenSharing ? <MonitorOff size={21} /> : <Monitor size={21} />}</button>
+              <button type="button" className="call-btn" onClick={onBackup} aria-label="Backup call" title="Backup call (Jitsi)"><Phone size={21} /></button>
               <button type="button" className="call-btn" onClick={onMinimize} aria-label="Minimize call"><Minimize2 size={21} /></button>
               <button type="button" className="call-btn end" onClick={onEnd} aria-label="End call"><PhoneOff size={22} /></button>
             </>
