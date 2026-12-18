@@ -22,22 +22,22 @@ jobs:
               "role": "user",
               "parts": [
                 {"fileData": {"fileUri": "https://www.youtube.com/watch?v=MVfmFbrt_7o"}},
-                {"text": "In 80 words, summarize what is spoken in this video."}
+                {"text": "Watch this YouTube review or discussion video and produce detailed study notes from the spoken content. Preserve definitions, names, theories, examples, numbers, and distinctions that a board exam could test. Use clear section headings and timestamps when possible. Keep it complete but concise; aim for under 4,000 words. If the video has no spoken content, say so. Return only the notes, with no preamble."}
               ]
             }],
             "generationConfig": {
               "temperature": 0.1,
-              "maxOutputTokens": 1024,
+              "maxOutputTokens": 6144,
               "mediaResolution": "MEDIA_RESOLUTION_LOW"
             }
           }
-          for model in ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.7-flash", "gemini-flash-latest"):
+          for model in ("gemini-3.5-flash-lite",):
               path = f"/tmp/{model}.json"
               with open(path, "w") as f:
                   json.dump(body, f)
               started = time.time()
               result = subprocess.run([
-                  "curl", "-sS", "-L", "--max-time", "140",
+                  "curl", "-sS", "-L", "--max-time", "150",
                   "-X", "POST",
                   f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={os.environ['GEMINI_API_KEY']}",
                   "-H", "Content-Type: application/json",
