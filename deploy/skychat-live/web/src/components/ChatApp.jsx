@@ -1,6 +1,7 @@
 import { parentStorage, storage } from '../storage.js';
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
   Ban,
   Bell,
@@ -55,6 +56,7 @@ import {
   Trash2,
   UserMinus,
   UserPlus,
+  UserRound,
   Users,
   Video,
   VideoOff,
@@ -74,6 +76,7 @@ import { canEditMessage, messageEditRemaining } from '../messageEdit.js';
 import { PinLock } from './PinLock.jsx';
 import { clearTrustedDevice } from '../chatPin.js';
 import { ChatBackground, BACKGROUND_PRESETS, preparePhoto } from './ChatBackground.jsx';
+import { NoteCloud, ProfilePanel } from './ProfilePanel.jsx';
 import { playChatChime, playReactionPop, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
 import { APP_THEMES, applyAppTheme, readAppTheme, saveAppTheme } from '../themes.js';
 import {
@@ -276,6 +279,8 @@ export function ChatApp({ token, user, onUserChange }) {
   const [buddyCodeBusy, setBuddyCodeBusy] = useState(false);
   const [mobileList, setMobileList] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [buddyProfileId, setBuddyProfileId] = useState('');
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const [nickname, setNickname] = useState(user.name || '');
   const [nicknameBusy, setNicknameBusy] = useState(false);
   const [nicknameError, setNicknameError] = useState('');
@@ -611,6 +616,51 @@ export function ChatApp({ token, user, onUserChange }) {
       setNicknameError(error instanceof Error ? error.message : 'Could not save the nickname.');
     } finally {
       setNicknameBusy(false);
+    }
+  };
+
+  const openBuddyProfile = (person) => {
+    const id = typeof person === 'string' ? person : person?.id;
+    if (!id) return;
+    setBuddyProfileId(id);
+    setProfileOpen(false);
+    setRowMenu('');
+    setThreadMenuOpen(false);
+  };
+
+  const setConversationArchived = async (conversation, archived = !conversation?.archived) => {
+    if (!conversation?.id) return;
+    try {
+      const result = await api(`/api/conversations/${conversation.id}/archive`, {
+        method: 'PATCH',
+        body: { archived },
+      });
+      setConversations((current) => current.map((item) => (
+        item.id === conversation.id ? { ...item, ...result.conversation } : item
+      )));
+      setRowMenu('');
+      setThreadMenuOpen(false);
+      showToast(archived ? 'Chat archived.' : 'Chat restored.');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const openProfileChat = async (personId) => {
+    if (!personId) return;
+    setBuddyProfileId('');
+    const existing = conversations.find((item) => item.kind !== 'group' && item.peer?.id === personId);
+    if (existing) {
+      if (existing.archived) await setConversationArchived(existing, false);
+      await openConversation(existing.id, existing);
+      return;
+    }
+    try {
+      const result = await api('/api/conversations', { body: { peerId: personId } });
+      await loadConversations();
+      await openConversation(result.conversation.id, result.conversation);
+    } catch (err) {
+      showToast(err.message);
     }
   };
 
@@ -2831,7 +2881,11 @@ export function ChatApp({ token, user, onUserChange }) {
     longPressRef.current.timer = 0;
   };
 
-  const list = useMemo(() => conversations, [conversations]);
+  const list = useMemo(
+    () => conversations.filter((conversation) => (archivedOpen ? conversation.archived : !conversation.archived)),
+    [archivedOpen, conversations]
+  );
+  const archivedCount = useMemo(() => conversations.filter((conversation) => conversation.archived).length, [conversations]);
   const storyBuddies = useMemo(() => {
     const people = new Map();
     for (const conversation of conversations) {
@@ -2959,6 +3013,16 @@ export function ChatApp({ token, user, onUserChange }) {
               type="button"
               className="profile-action"
               onClick={() => {
+                setProfileOpen(false);
+                setBuddyProfileId(user.id);
+              }}
+            >
+              <UserRound size={15} /> View & edit profile
+            </button>
+            <button
+              type="button"
+              className="profile-action"
+              onClick={() => {
                 const next = !soundOn;
                 setSoundOn(next);
                 storage.setItem('skychat.sound', next ? 'on' : 'off');
@@ -3030,17 +3094,27 @@ export function ChatApp({ token, user, onUserChange }) {
         />
 
         <div className="sidebar-actions">
-          <span className="eyebrow">Your conversations</span>
-          <button type="button" className="new-chat-btn" onClick={() => setNewChat(true)}>
-            <UserPlus size={15} /> Add study buddy
-          </button>
+          <span className="eyebrow">{archivedOpen ? 'Archived chats' : 'Your conversations'}</span>
+          <div className="sidebar-action-buttons">
+            {!archivedOpen && (
+              <button type="button" className="new-chat-btn" onClick={() => setNewChat(true)}>
+                <UserPlus size={15} /> Add study buddy
+              </button>
+            )}
+            { (archivedCount > 0 || archivedOpen) && (
+              <button type="button" className="archive-toggle" onClick={() => setArchivedOpen((open) => !open)}>
+                {archivedOpen ? <ArrowLeft size={14} /> : <Archive size={14} />}
+                {archivedOpen ? 'Back' : `Archived ${archivedCount}`}
+              </button>
+            )}
+          </div>
         </div>
         <div className="conversation-list">
           {list.length === 0 && (
             <div className="empty-side">
-              <MessageSquare size={28} />
-              <strong>No chats yet</strong>
-              <span>Start a private conversation with your person.</span>
+              {archivedOpen ? <Archive size={28} /> : <MessageSquare size={28} />}
+              <strong>{archivedOpen ? 'No archived chats' : 'No chats yet'}</strong>
+              <span>{archivedOpen ? 'Conversations you archive will wait here.' : 'Start a private conversation with your person.'}</span>
             </div>
           )}
           {list.map((conversation) => (
@@ -3048,28 +3122,46 @@ export function ChatApp({ token, user, onUserChange }) {
               key={conversation.id}
               className={`conversation-row ${conversation.id === activeId ? 'active' : ''}`}
             >
-              <button
-                type="button"
-                className="conversation-open"
-                onClick={() => openConversation(conversation.id)}
-              >
-                <Avatar
-                  user={conversation.kind === 'group'
-                    ? { name: displayName(conversation), avatarUrl: conversation.photo || '', accent: 'sky' }
-                    : conversation.peer && { ...conversation.peer, name: displayName(conversation) }}
-                  size={44}
-                />
-                <span className="conversation-copy">
-                  <span className="conversation-top">
-                    <strong>
-                      {displayName(conversation)}
-                      {conversation.kind === 'group' && <Users size={12} className="conversation-group-mark" />}
-                    </strong>
-                    <small>{conversation.lastMessage ? formatTime(conversation.lastMessage.createdAt) : ''}</small>
+              <div className="conversation-open">
+                <button
+                  type="button"
+                  className="conversation-avatar-btn"
+                  onClick={() => {
+                    if (conversation.kind === 'group') {
+                      void openConversation(conversation.id);
+                    } else {
+                      openBuddyProfile(conversation.peer);
+                    }
+                  }}
+                  aria-label={conversation.kind === 'group' ? `Open ${displayName(conversation)}` : `View ${displayName(conversation)}'s profile`}
+                >
+                  <span className="conversation-avatar-wrap">
+                    <Avatar
+                      user={conversation.kind === 'group'
+                        ? { name: displayName(conversation), avatarUrl: conversation.photo || '', accent: 'sky' }
+                        : conversation.peer && { ...conversation.peer, name: displayName(conversation) }}
+                      size={44}
+                    />
+                    {conversation.kind !== 'group' && <NoteCloud note={conversation.peer?.note} />}
                   </span>
-                  <span className="conversation-last">{conversation.blocked ? 'Blocked contact' : latestBody(conversation)}</span>
-                </span>
-              </button>
+                </button>
+                <button
+                  type="button"
+                  className="conversation-copy-btn"
+                  onClick={() => void openConversation(conversation.id)}
+                >
+                  <span className="conversation-copy">
+                    <span className="conversation-top">
+                      <strong>
+                        {displayName(conversation)}
+                        {conversation.kind === 'group' && <Users size={12} className="conversation-group-mark" />}
+                      </strong>
+                      <small>{conversation.lastMessage ? formatTime(conversation.lastMessage.createdAt) : ''}</small>
+                    </span>
+                    <span className="conversation-last">{conversation.blocked ? 'Blocked contact' : latestBody(conversation)}</span>
+                  </span>
+                </button>
+              </div>
               <div className="conversation-more-wrap">
                 <button
                   type="button"
@@ -3082,6 +3174,15 @@ export function ChatApp({ token, user, onUserChange }) {
                 </button>
                 {rowMenu === conversation.id && (
                   <div className="conversation-menu" role="menu">
+                    {conversation.kind !== 'group' && conversation.peer && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => { setRowMenu(''); openBuddyProfile(conversation.peer); }}
+                      >
+                        <UserRound size={15} /> View profile
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
@@ -3089,6 +3190,14 @@ export function ChatApp({ token, user, onUserChange }) {
                     >
                       {mutedChats.includes(conversation.id) ? <Bell size={15} /> : <BellOff size={15} />}
                       {mutedChats.includes(conversation.id) ? 'Unmute' : 'Mute'}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setRowMenu(''); void setConversationArchived(conversation); }}
+                    >
+                      {conversation.archived ? <MessageSquare size={15} /> : <Archive size={15} />}
+                      {conversation.archived ? 'Unarchive' : 'Archive'}
                     </button>
                     {(!conversation.kind || conversation.kind !== 'group' || conversation.createdBy === user.id) && (
                       <button
@@ -3142,7 +3251,26 @@ export function ChatApp({ token, user, onUserChange }) {
               <button type="button" className="icon-btn mobile-only" onClick={() => setMobileList(true)} aria-label="Back to chats">
                 <ArrowLeft size={19} />
               </button>
-              <Avatar user={activeAvatar} size={40} />
+              {activeIsGroup ? (
+                <Avatar user={activeAvatar} size={40} />
+              ) : (
+                <div
+                  className="thread-avatar-wrap"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openBuddyProfile(activePeer)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      openBuddyProfile(activePeer);
+                    }
+                  }}
+                  aria-label={`View ${activeDisplayName}'s profile`}
+                >
+                  <Avatar user={activeAvatar} size={40} />
+                  <NoteCloud note={activePeer?.note} />
+                </div>
+              )}
               <div className="thread-title">
                 <strong>{activeDisplayName}</strong>
                 <span>{typing || (activeIsGroup ? `${active.members?.length || 1} members` : (activePeer?.email || 'Private conversation'))}</span>
@@ -3178,6 +3306,11 @@ export function ChatApp({ token, user, onUserChange }) {
                 </button>
                 {threadMenuOpen && (
                   <div className="thread-menu" role="menu">
+                    {!activeIsGroup && activePeer && (
+                      <button type="button" role="menuitem" onClick={() => openBuddyProfile(activePeer)}>
+                        <UserRound size={16} /> View profile
+                      </button>
+                    )}
                     <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setSearchOpen(true); }}>
                       <Search size={16} /> Search chat
                     </button>
@@ -3189,6 +3322,10 @@ export function ChatApp({ token, user, onUserChange }) {
                     </button>
                     <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setQuickEmojiDraft(active.quickEmoji || '❤️'); setQuickEmojiOpen(true); }}>
                       <SmilePlus size={16} /> Quick emoji <small>{active.quickEmoji || '❤️'}</small>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => void setConversationArchived(active)}>
+                      {active.archived ? <MessageSquare size={16} /> : <Archive size={16} />}
+                      {active.archived ? 'Unarchive chat' : 'Archive chat'}
                     </button>
                     <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); setSharedMediaOpen(true); }}>
                       <Images size={16} /> Shared media
@@ -3687,7 +3824,7 @@ export function ChatApp({ token, user, onUserChange }) {
                   <small>{groupMemberIds.length} selected</small>
                 </div>
                 <div className="people-list group-people-list">
-                  {list.filter((conversation) => conversation.peer && conversation.kind !== 'group').map((conversation) => {
+                  {conversations.filter((conversation) => conversation.peer && conversation.kind !== 'group').map((conversation) => {
                     const person = conversation.peer;
                     const checked = groupMemberIds.includes(person.id);
                     return (
@@ -3706,7 +3843,7 @@ export function ChatApp({ token, user, onUserChange }) {
                       </button>
                     );
                   })}
-                  {list.filter((conversation) => conversation.peer && conversation.kind !== 'group').length === 0 && (
+                  {conversations.filter((conversation) => conversation.peer && conversation.kind !== 'group').length === 0 && (
                     <p className="tiny muted center">Add a study buddy first, then create a group with them.</p>
                   )}
                 </div>
@@ -4305,6 +4442,16 @@ export function ChatApp({ token, user, onUserChange }) {
             )}
           </div>
         </div>
+      )}
+      {buddyProfileId && (
+        <ProfilePanel
+          userId={buddyProfileId}
+          me={user}
+          onClose={() => setBuddyProfileId('')}
+          onOpenChat={(personId) => void openProfileChat(personId)}
+          onUserChange={onUserChange}
+          onToast={showToast}
+        />
       )}
       {toast && <div className="toast-note">{toast}</div>}
     </div>

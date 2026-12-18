@@ -30,17 +30,30 @@ function normalizeCode(value) {
   return raw ? (raw.startsWith('SKY') ? raw : `SKY${raw}`) : '';
 }
 
-function profile(row) {
+function profile(row, viewerId = '') {
   if (!row) return null;
+  const own = Boolean(viewerId && String(viewerId) === String(row.id));
+  const visible = (flag) => own || flag !== false;
+  const noteVisible = own || row.note_privacy !== 'private';
   return {
     id: row.id,
     name: row.name || '',
-    email: row.email || '',
+    email: visible(row.show_email) ? row.email || '' : '',
     avatarUrl: row.avatar_url || '',
     accent: row.accent || 'sky',
     buddyCode: row.buddy_code || '',
     hasE2eKey: Boolean(row.public_jwk),
     createdAt: row.created_at,
+    coverUrl: row.cover_url || '',
+    bio: visible(row.show_bio) ? row.bio || '' : '',
+    school: visible(row.show_school) ? row.school || '' : '',
+    course: visible(row.show_course) ? row.course || '' : '',
+    note: noteVisible ? row.note || '' : '',
+    notePrivacy: row.note_privacy === 'private' ? 'private' : 'buddies',
+    showEmail: row.show_email !== false,
+    showBio: row.show_bio !== false,
+    showSchool: row.show_school !== false,
+    showCourse: row.show_course !== false,
   };
 }
 
@@ -172,6 +185,7 @@ async function storyViewsByStoryIds(client, ids, userId) {
 async function hydrateMessages(client, rows) {
   const list = rows || [];
   if (!list.length) return [];
+  const me = await uidOrThrow();
   const senderIds = list.map((row) => row.sender_id);
   const fileIds = list.map((row) => row.file_id);
   const messageIds = list.map((row) => row.id);
@@ -192,7 +206,7 @@ async function hydrateMessages(client, rows) {
   const replyFiles = await filesByIds(client, [...replies.values()].map((row) => row.file_id));
   const result = [];
   for (const row of list) {
-    const sender = profile(profiles.get(row.sender_id));
+    const sender = profile(profiles.get(row.sender_id), me);
     const file = await filePayload(client, files.get(row.file_id));
     const replyRow = row.reply_to_id ? replies.get(row.reply_to_id) : null;
     const replyFile = replyRow?.file_id ? replyFiles.get(replyRow.file_id) : null;
@@ -210,7 +224,7 @@ async function hydrateMessages(client, rows) {
       replyTo: replyRow
         ? {
             id: replyRow.id,
-            senderName: profile(replyProfiles.get(replyRow.sender_id))?.name || 'Someone',
+            senderName: profile(replyProfiles.get(replyRow.sender_id), me)?.name || 'Someone',
             body: replyRow.body || '',
             kind: replyRow.kind || 'text',
             meta: asJson(replyRow.meta),
@@ -253,7 +267,7 @@ async function hydrateStories(client, rows) {
       : storyReactions.filter((reaction) => reaction.user_id === me);
     return {
       id: row.id,
-      owner: profile(owners.get(row.owner_id)),
+      owner: profile(owners.get(row.owner_id), me),
       kind: row.kind || 'text',
       text: row.text || '',
       caption: row.caption || '',
@@ -300,10 +314,18 @@ async function conversationSummaries(client, onlyId = '') {
   const me = await uidOrThrow();
   let query = client
     .from('conversations')
-    .select('id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at)')
+    .select('id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at, archived_at)')
     .order('updated_at', { ascending: false });
   if (onlyId) query = query.eq('id', onlyId);
-  const { data, error } = await query;
+  let { data, error } = await query;
+  if (error && /archived_at/i.test(error.message)) {
+    query = client
+      .from('conversations')
+      .select('id, created_by, kind, name, photo, quick_emoji, created_at, updated_at, theme, conversation_members(user_id, last_read_at)')
+      .order('updated_at', { ascending: false });
+    if (onlyId) query = query.eq('id', onlyId);
+    ({ data, error } = await query);
+  }
   if (error) throw new Error(error.message);
   const memberIds = [...new Set((data || []).flatMap((row) => (row.conversation_members || []).map((m) => m.user_id)))];
   const profiles = await profilesByIds(client, memberIds);
@@ -314,6 +336,7 @@ async function conversationSummaries(client, onlyId = '') {
   const result = [];
   for (const row of data || []) {
     const members = row.conversation_members || [];
+    const meMember = members.find((member) => member.user_id === me) || null;
     const isGroup = row.kind === 'group' || members.length > 2;
     const peerMember = !isGroup ? members.find((member) => member.user_id !== me) || members[0] || null : null;
     const { data: lastRows, error: lastError } = await client
@@ -332,13 +355,15 @@ async function conversationSummaries(client, onlyId = '') {
       quickEmoji: row.quick_emoji || '❤️',
       createdBy: row.created_by || null,
       updatedAt: row.updated_at,
-      peer: peerMember ? profile(profiles.get(peerMember.user_id)) : null,
+      peer: peerMember ? profile(profiles.get(peerMember.user_id), me) : null,
       members: members.map((member) => ({
-        ...profile(profiles.get(member.user_id)),
+        ...profile(profiles.get(member.user_id), me),
         lastReadAt: member.last_read_at || null,
       })).filter((member) => member.id),
       blocked: peerMember ? blockedByMe.has(peerMember.user_id) : false,
       blockedMe: peerMember ? blockedMe.has(peerMember.user_id) : false,
+      archived: Boolean(meMember?.archived_at),
+      archivedAt: meMember?.archived_at || null,
       theme: row.theme || null,
       lastMessage: last,
     });
@@ -411,18 +436,178 @@ async function apiMe(method, body) {
   const client = await clientOrThrow();
   const me = await uidOrThrow();
   if (method === 'PATCH') {
-    const raw = body?.nickname ?? body?.name;
-    const name = String(raw || '').trim().replace(/\s+/g, ' ');
-    if (!name) fail('Add a nickname first.');
-    if (name.length > 40) fail('Keep the nickname to 40 characters or fewer.');
-    const { data, error } = await client.from('profiles').update({ name }).eq('id', me).select('*').single();
+    const patch = {};
+    const rawName = body?.nickname ?? body?.name;
+    if (rawName !== undefined) {
+      const name = String(rawName || '').trim().replace(/\s+/g, ' ');
+      if (!name) fail('Add a nickname first.');
+      if (name.length > 40) fail('Keep the nickname to 40 characters or fewer.');
+      patch.name = name;
+    }
+    if (body?.coverUrl !== undefined) {
+      const cover = String(body.coverUrl || '');
+      if (cover && !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(cover) && !/^https?:\/\//i.test(cover)) {
+        fail('That cover photo could not be saved.');
+      }
+      if (cover.length > 2_500_000) fail('That cover photo is too large.', 413);
+      patch.cover_url = cover;
+    }
+    if (body?.bio !== undefined) patch.bio = String(body.bio || '').trim().slice(0, 400);
+    if (body?.school !== undefined) patch.school = String(body.school || '').trim().slice(0, 80);
+    if (body?.course !== undefined) patch.course = String(body.course || '').trim().slice(0, 80);
+    if (body?.note !== undefined) patch.note = String(body.note || '').trim().slice(0, 160);
+    if (body?.notePrivacy !== undefined) {
+      if (!['buddies', 'private'].includes(body.notePrivacy)) fail('Choose a valid note privacy.');
+      patch.note_privacy = body.notePrivacy;
+    }
+    for (const [key, column] of [
+      ['showEmail', 'show_email'],
+      ['showBio', 'show_bio'],
+      ['showSchool', 'show_school'],
+      ['showCourse', 'show_course'],
+    ]) {
+      if (body?.[key] !== undefined) patch[column] = body[key] === true || body[key] === 'true';
+    }
+    if (!Object.keys(patch).length) fail('Nothing to update.');
+    const { data, error } = await client.from('profiles').update(patch).eq('id', me).select('*').single();
     if (error) throw new Error(error.message);
-    return { user: profile(data) };
+    return { user: profile(data, me) };
   }
   const { data, error } = await client.from('profiles').select('*').eq('id', me).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) fail('Profile not found. Sign in again.', 401);
-  return { user: profile(data) };
+  return { user: profile(data, me) };
+}
+
+async function profileNoteReactions(client, ownerId, me) {
+  const { data, error } = await client
+    .from('profile_note_reactions')
+    .select('user_id, emoji')
+    .eq('owner_id', ownerId);
+  if (error) throw new Error(error.message);
+  const summary = new Map();
+  for (const row of data || []) {
+    const item = summary.get(row.emoji) || { emoji: row.emoji, count: 0, mine: false };
+    item.count += 1;
+    if (row.user_id === me) item.mine = true;
+    summary.set(row.emoji, item);
+  }
+  return [...summary.values()].sort((a, b) => b.count - a.count);
+}
+
+async function profileNoteReplies(client, ownerId, me) {
+  let query = client
+    .from('profile_note_replies')
+    .select('*')
+    .eq('owner_id', ownerId)
+    .order('created_at', { ascending: true })
+    .limit(50);
+  if (me !== ownerId) query = query.eq('author_id', me);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  const authors = await profilesByIds(client, (data || []).map((row) => row.author_id));
+  return (data || []).map((row) => ({
+    id: row.id,
+    body: row.body || '',
+    createdAt: row.created_at,
+    author: profile(authors.get(row.author_id), me),
+    mine: row.author_id === me,
+  }));
+}
+
+async function apiUserProfile(id) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const { data, error } = await client.from('profiles').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) fail('This study buddy was not found.', 404);
+  if (data.id !== me) {
+    const { data: shared, error: shareError } = await client.rpc('shares_conversation_with', { other_id: data.id });
+    if (shareError) throw new Error(shareError.message);
+    if (!shared) fail('You can only view profiles of your study buddies.', 403);
+  }
+  const result = profile(data, me);
+  const canSeeNote = data.id === me || (data.note && data.note_privacy !== 'private');
+  if (canSeeNote) {
+    const [reactions, replies] = await Promise.all([
+      profileNoteReactions(client, data.id, me),
+      profileNoteReplies(client, data.id, me),
+    ]);
+    result.noteReactions = reactions;
+    result.noteReplies = replies;
+  } else {
+    result.noteReactions = [];
+    result.noteReplies = [];
+  }
+  result.isMe = data.id === me;
+  return { profile: result };
+}
+
+async function apiProfileNoteReaction(id, body) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const emoji = String(body?.emoji || '').trim().slice(0, 16);
+  if (!emoji) fail('Choose a reaction.');
+  const { data: target, error } = await client.from('profiles').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!target) fail('This study buddy was not found.', 404);
+  if (target.id !== me) {
+    const { data: shared } = await client.rpc('shares_conversation_with', { other_id: target.id });
+    if (!shared) fail('You can only react to your study buddies.', 403);
+    if (!target.note || target.note_privacy === 'private') fail('That note is private.', 403);
+  }
+  const { data: existing, error: readError } = await client
+    .from('profile_note_reactions')
+    .select('*')
+    .eq('owner_id', target.id)
+    .eq('user_id', me)
+    .maybeSingle();
+  if (readError) throw new Error(readError.message);
+  if (existing?.emoji === emoji) {
+    const { error: deleteError } = await client
+      .from('profile_note_reactions')
+      .delete()
+      .eq('owner_id', target.id)
+      .eq('user_id', me);
+    if (deleteError) throw new Error(deleteError.message);
+  } else {
+    const { error: writeError } = await client
+      .from('profile_note_reactions')
+      .upsert({ owner_id: target.id, user_id: me, emoji }, { onConflict: 'owner_id,user_id' });
+    if (writeError) throw new Error(writeError.message);
+  }
+  return { reactions: await profileNoteReactions(client, target.id, me) };
+}
+
+async function apiProfileNoteReply(id, body) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const text = String(body?.body || '').trim().slice(0, 400);
+  if (!text) fail('Write a reply first.');
+  const { data: target, error } = await client.from('profiles').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!target) fail('This study buddy was not found.', 404);
+  if (target.id !== me) {
+    const { data: shared } = await client.rpc('shares_conversation_with', { other_id: target.id });
+    if (!shared) fail('You can only reply to your study buddies.', 403);
+    if (!target.note || target.note_privacy === 'private') fail('That note is private.', 403);
+  }
+  const { data, error: writeError } = await client
+    .from('profile_note_replies')
+    .insert({ owner_id: target.id, author_id: me, body: text })
+    .select('*')
+    .single();
+  if (writeError) throw new Error(writeError.message);
+  const authors = await profilesByIds(client, [me]);
+  return {
+    reply: {
+      id: data.id,
+      body: data.body || '',
+      createdAt: data.created_at,
+      author: profile(authors.get(me), me),
+      mine: true,
+    },
+  };
 }
 
 function isTestProfile(row) {
@@ -443,7 +628,7 @@ async function apiUsers(query) {
     .ilike('email', q)
     .limit(1);
   if (error) throw new Error(error.message);
-  return { users: (data || []).filter((row) => !isTestProfile(row)).map(profile) };
+  return { users: (data || []).filter((row) => !isTestProfile(row)).map((row) => profile(row, me)) };
 }
 
 async function apiStories(method, id, form) {
@@ -516,8 +701,8 @@ async function apiStoryInsights(id) {
     ...(reactions || []).map((row) => row.user_id),
   ]);
   return {
-    viewers: (views || []).map((row) => ({ user: profile(people.get(row.user_id)), viewedAt: row.viewed_at })).filter((row) => row.user),
-    reactions: (reactions || []).map((row) => ({ emoji: row.emoji, user: profile(people.get(row.user_id)), createdAt: row.created_at })).filter((row) => row.user),
+    viewers: (views || []).map((row) => ({ user: profile(people.get(row.user_id), me), viewedAt: row.viewed_at })).filter((row) => row.user),
+    reactions: (reactions || []).map((row) => ({ emoji: row.emoji, user: profile(people.get(row.user_id), me), createdAt: row.created_at })).filter((row) => row.user),
   };
 }
 
@@ -588,7 +773,7 @@ async function apiStoryReaction(id, body) {
         }
         if (myReaction) {
           const owners = await profilesByIds(client, [story.owner_id]);
-          const owner = profile(owners.get(story.owner_id));
+          const owner = profile(owners.get(story.owner_id), me);
           const storyMeta = {
             id: story.id,
             kind: story.kind || 'text',
@@ -688,6 +873,21 @@ async function apiConversationLeave(id) {
   return { ok: true };
 }
 
+async function apiConversationArchive(id, body) {
+  const client = await clientOrThrow();
+  const me = await uidOrThrow();
+  const archived = body?.archived !== false;
+  const { error } = await client
+    .from('conversation_members')
+    .update({ archived_at: archived ? new Date().toISOString() : null })
+    .eq('conversation_id', id)
+    .eq('user_id', me);
+  if (error) throw new Error(error.message);
+  const conversations = await conversationSummaries(client, id);
+  if (!conversations[0]) fail('That conversation was not found.', 404);
+  return { conversation: conversations[0] };
+}
+
 async function apiBlocks(method, userId) {
   const client = await clientOrThrow();
   const me = await uidOrThrow();
@@ -698,7 +898,7 @@ async function apiBlocks(method, userId) {
     const profiles = await profilesByIds(client, ids);
     return {
       blockedIds: ids,
-      blocked: ids.map((id) => profile(profiles.get(id))).filter(Boolean),
+      blocked: ids.map((id) => profile(profiles.get(id), me)).filter(Boolean),
     };
   }
   if (!userId) fail('Choose a person to block.');
@@ -946,7 +1146,13 @@ export async function supabaseApi(path, options = {}) {
     if (error) throw new Error(error.message);
     return { ok: true };
   }
-  let match = pathname.match(/^\/api\/users\/([^/]+)\/key$/);
+  let match = pathname.match(/^\/api\/users\/([^/]+)\/profile$/);
+  if (match && method === 'GET') return apiUserProfile(match[1]);
+  match = pathname.match(/^\/api\/users\/([^/]+)\/note\/reactions$/);
+  if (match && method === 'POST') return apiProfileNoteReaction(match[1], body);
+  match = pathname.match(/^\/api\/users\/([^/]+)\/note\/replies$/);
+  if (match && method === 'POST') return apiProfileNoteReply(match[1], body);
+  match = pathname.match(/^\/api\/users\/([^/]+)\/key$/);
   if (match) {
     const client = await clientOrThrow();
     const me = await uidOrThrow();
@@ -977,6 +1183,8 @@ export async function supabaseApi(path, options = {}) {
   if (match && method === 'PUT') return apiConversationTheme(match[1], body);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/leave$/);
   if (match && method === 'POST') return apiConversationLeave(match[1]);
+  match = pathname.match(/^\/api\/conversations\/([^/]+)\/archive$/);
+  if (match && method === 'PATCH') return apiConversationArchive(match[1], body);
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/messages$/);
   if (match) return apiMessages(method, match[1], form || new FormData());
   match = pathname.match(/^\/api\/conversations\/([^/]+)$/);
