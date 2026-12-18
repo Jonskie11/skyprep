@@ -44,9 +44,10 @@ jobs:
             "timeoutMs": 120000,
             "maxOutputTokens": 6144,
             "temperature": 0.1,
+            "system": "You are a careful lecture transcriber and study assistant.",
             "messages": [{
               "role": "user",
-              "content": "Watch this YouTube review video and produce detailed study notes from the spoken content. Return only the notes."
+              "content": "Watch this YouTube review or discussion video and produce detailed study notes from the spoken content. Preserve definitions, names, theories, examples, numbers, and distinctions that a board exam could test. Use clear section headings and timestamps when possible. Keep it complete but concise; aim for under 4,000 words. If the video has no spoken content, say so. Return only the notes, with no preamble."
             }]
           }
           open('/tmp/body.json','w').write(json.dumps(body))
