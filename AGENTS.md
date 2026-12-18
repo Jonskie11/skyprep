@@ -149,3 +149,10 @@ Vite + React + TypeScript exam-prep app for the Psychology board exam and CHRA c
 - SkyChat text messages can be edited by their sender for 10 minutes. The client rule lives in `deploy/skychat-live/web/src/messageEdit.js`; the database enforces it through the `edit_message` RPC and the `messages.edited_at` column. Edits emit `message:updated` over Realtime. Devotions, contact cards, calls, and encrypted messages are intentionally not editable.
 - Supabase migrations now deploy through the Management API in `.github/workflows/deploy-supabase.yml`. Keep migration files idempotent because the workflow applies every file on a migration or function deploy.
 - The PWA manifest uses `start_url: "./#/"`, and onboarding completion/skip sets the hash to `#/`, so Home is the default page after install and first-run setup.
+
+### SkyChat profile, notes, presence, and Skyblue theme (2026-12-18)
+
+- Buddy notes open in `deploy/skychat-live/web/src/components/NoteSheet.jsx` from the conversation row or the buddy profile. The profile panel no longer contains note reactions/replies, and the thread header no longer repeats the note cloud.
+- The profile cover scrolls with the profile panel; the avatar overlaps the cover while the name block starts below it. Do not move `.profile-cover` back outside `.profile-panel-scroll`.
+- `profiles.last_seen_at` is updated by `POST /api/presence` every 45 seconds. The client treats a buddy as active when seen within two minutes and refreshes conversations every minute so green presence dots stay current.
+- The `skyblue` app theme lives in `deploy/skychat-live/web/src/themes.js` and its palette is under `:root[data-skin="skyblue"]` in `src/styles.css`. Typing sounds respect the message-sound toggle and only play while the tab is visible.

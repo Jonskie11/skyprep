@@ -58,6 +58,7 @@ function profile(row, viewerId = '') {
     note: noteVisible ? row.note || '' : '',
     noteExpiresAt: noteVisible ? row.note_expires_at || null : null,
     notePrivacy: row.note_privacy === 'private' ? 'private' : 'buddies',
+    lastSeenAt: row.last_seen_at || null,
     showEmail: row.show_email !== false,
     showBio: row.show_bio !== false,
     showVerse: row.show_verse !== false,
@@ -1158,6 +1159,16 @@ export async function supabaseApi(path, options = {}) {
     };
   }
   if (pathname === '/api/me') return apiMe(method, body);
+  if (pathname === '/api/presence' && method === 'POST') {
+    const client = await clientOrThrow();
+    const me = await uidOrThrow();
+    const { error } = await client
+      .from('profiles')
+      .update({ last_seen_at: new Date().toISOString() })
+      .eq('id', me);
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  }
   if (pathname === '/api/users') return apiUsers(parsed.searchParams);
   if (pathname === '/api/keys' && method === 'PUT') {
     const client = await clientOrThrow();

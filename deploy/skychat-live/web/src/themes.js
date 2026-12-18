@@ -2,7 +2,8 @@ import { storage } from './storage.js';
 
 export const APP_THEMES = [
   { id: 'system', label: 'System', mode: 'auto', skin: 'sky', note: 'Follows this device' },
-  { id: 'sky', label: 'Sky blue', mode: 'light', skin: 'sky', note: 'The classic SkyPrep look' },
+  { id: 'sky', label: 'Classic sky', mode: 'light', skin: 'sky', note: 'The classic SkyPrep look' },
+  { id: 'skyblue', label: 'Sky blue', mode: 'light', skin: 'skyblue', note: 'Extra blue across the app and chats', live: true },
   { id: 'love', label: 'Love', mode: 'light', skin: 'love', note: 'Rose, blush, and warm light', live: true },
   { id: 'gray', label: 'Soft gray', mode: 'light', skin: 'gray', note: 'Quiet silver and graphite', live: true },
   { id: 'black', label: 'Black', mode: 'dark', skin: 'black', note: 'Deep black with soft gray light', live: true },

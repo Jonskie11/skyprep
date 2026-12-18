@@ -3,7 +3,6 @@ import {
   BookOpen,
   Camera,
   Check,
-  GraduationCap,
   ImagePlus,
   LoaderCircle,
   Lock,
@@ -11,15 +10,17 @@ import {
   MessageCircle,
   Save,
   School,
-  Send,
   Sparkles,
   X,
 } from 'lucide-react';
-import { api, formatTime } from '../api.js';
+import { api } from '../api.js';
 import { Avatar } from './Avatar.jsx';
 import { preparePhoto } from './ChatBackground.jsx';
 
-const NOTE_REACTIONS = ['❤️', '🙏', '😂', '😮', '🔥', '✨'];
+function isActiveNow(lastSeenAt) {
+  const seen = new Date(lastSeenAt || 0).getTime();
+  return Number.isFinite(seen) && seen > 0 && Date.now() - seen < 120000;
+}
 
 export function NoteCloud({ note, onClick, label = 'Profile note' }) {
   if (!note) return null;
@@ -49,7 +50,7 @@ export function NoteCloud({ note, onClick, label = 'Profile note' }) {
   );
 }
 
-export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUserChange, onToast }) {
+export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onOpenNoteDetail, onUserChange, onToast }) {
   const [profile, setProfile] = useState(null);
   const [form, setForm] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -58,9 +59,6 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUs
   const [saving, setSaving] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
-  const [reactionBusy, setReactionBusy] = useState('');
-  const [reply, setReply] = useState('');
-  const [replyBusy, setReplyBusy] = useState(false);
   const coverRef = useRef(null);
   const avatarRef = useRef(null);
   const isMe = userId === me.id || profile?.isMe === true;
@@ -192,100 +190,58 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUs
     }
   };
 
-  const reactToNote = async (emoji) => {
-    if (!profile || isMe || reactionBusy) return;
-    setReactionBusy(emoji);
-    setError('');
-    try {
-      const result = await api(`/api/users/${profile.id}/note/reactions`, {
-        method: 'POST',
-        body: { emoji },
-      });
-      setProfile((current) => ({ ...current, noteReactions: result.reactions || [] }));
-    } catch (err) {
-      setError(err.message || 'Could not save that reaction.');
-    } finally {
-      setReactionBusy('');
-    }
-  };
-
-  const sendReply = async () => {
-    if (!profile || isMe || !reply.trim() || replyBusy) return;
-    setReplyBusy(true);
-    setError('');
-    try {
-      const result = await api(`/api/users/${profile.id}/note/replies`, {
-        method: 'POST',
-        body: { body: reply.trim() },
-      });
-      setProfile((current) => ({
-        ...current,
-        noteReplies: [...(current.noteReplies || []), result.reply].filter(Boolean),
-      }));
-      setReply('');
-    } catch (err) {
-      setError(err.message || 'Could not send that reply.');
-    } finally {
-      setReplyBusy(false);
-    }
-  };
-
   const cover = isMe ? form?.coverUrl : profile?.coverUrl;
   const note = profile?.note || '';
   const displayProfile = profile
     ? { ...profile, avatarUrl: isMe ? (form?.avatarUrl ?? profile.avatarUrl) : profile.avatarUrl }
     : { name: 'Study buddy', avatarUrl: '' };
-  const noteHoursLeft = profile?.noteExpiresAt
-    ? Math.max(1, Math.ceil((new Date(profile.noteExpiresAt).getTime() - Date.now()) / 3600000))
-    : 24;
 
   return (
     <div className="modal-scrim profile-scrim" onMouseDown={onClose}>
       <section className="profile-panel" onMouseDown={(event) => event.stopPropagation()} aria-label="Profile">
-        <div
-          className={`profile-cover ${cover ? 'has-photo' : ''}`}
-          style={cover ? { backgroundImage: `url(${cover})` } : undefined}
-        >
-          {isMe && (
-            <>
-              <input
-                ref={coverRef}
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = '';
-                  void uploadCover(file);
-                }}
-              />
-              <button
-                type="button"
-                className="profile-cover-edit"
-                onClick={() => coverRef.current?.click()}
-                disabled={coverBusy}
-              >
-                {coverBusy ? <LoaderCircle size={14} className="spin" /> : <ImagePlus size={14} />}
-                {coverBusy ? 'Preparing…' : cover ? 'Change cover' : 'Add cover photo'}
-              </button>
-              {cover && (
+        <div className="profile-panel-scroll">
+          <div
+            className={`profile-cover ${cover ? 'has-photo' : ''}`}
+            style={cover ? { backgroundImage: `url(${cover})` } : undefined}
+          >
+            {isMe && (
+              <>
+                <input
+                  ref={coverRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    void uploadCover(file);
+                  }}
+                />
                 <button
                   type="button"
-                  className="profile-cover-remove"
-                  onClick={() => setForm((current) => ({ ...current, coverUrl: '' }))}
-                  aria-label="Remove cover photo"
+                  className="profile-cover-edit"
+                  onClick={() => coverRef.current?.click()}
+                  disabled={coverBusy}
                 >
-                  <X size={14} />
+                  {coverBusy ? <LoaderCircle size={14} className="spin" /> : <ImagePlus size={14} />}
+                  {coverBusy ? 'Preparing…' : cover ? 'Change cover' : 'Add cover photo'}
                 </button>
-              )}
-            </>
-          )}
-          <button type="button" className="profile-close" onClick={onClose} aria-label="Close profile">
-            <X size={17} />
-          </button>
-        </div>
-
-        <div className="profile-panel-scroll">
+                {cover && (
+                  <button
+                    type="button"
+                    className="profile-cover-remove"
+                    onClick={() => setForm((current) => ({ ...current, coverUrl: '' }))}
+                    aria-label="Remove cover photo"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </>
+            )}
+            <button type="button" className="profile-close" onClick={onClose} aria-label="Close profile">
+              <X size={17} />
+            </button>
+          </div>
           {loading ? (
             <div className="center-pad"><LoaderCircle size={22} className="spin" /></div>
           ) : error && !profile ? (
@@ -295,7 +251,10 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUs
               <div className="profile-identity">
                 <span className="profile-avatar-wrap">
                   <Avatar user={displayProfile} size={86} />
-                  <NoteCloud note={note} onClick={isMe ? onOpenNote : undefined} />
+                  <NoteCloud note={note} onClick={isMe ? onOpenNote : (onOpenNoteDetail ? () => onOpenNoteDetail(userId) : undefined)} />
+                  {!isMe && isActiveNow(profile?.lastSeenAt) && (
+                    <span className="presence-dot" title="Active now" aria-label="Active now" />
+                  )}
                   {isMe && (
                     <>
                       <input
@@ -398,15 +357,6 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUs
                         <p className="profile-bio">{displayProfile.bio}</p>
                       </div>
                     )}
-                    {(displayProfile.school || displayProfile.course) && (
-                      <div className="profile-section">
-                        <span className="eyebrow">Study</span>
-                        <div className="profile-fact-grid">
-                          {displayProfile.school && <span><School size={14} /><strong>{displayProfile.school}</strong><small>School</small></span>}
-                          {displayProfile.course && <span><GraduationCap size={14} /><strong>{displayProfile.course}</strong><small>Course</small></span>}
-                        </div>
-                      </div>
-                    )}
                     {!displayProfile.memoryVerse && !displayProfile.bio && !displayProfile.school && !displayProfile.course && !displayProfile.email && (
                       <div className="profile-section profile-empty">
                         <Lock size={18} />
@@ -416,86 +366,6 @@ export function ProfilePanel({ userId, me, onClose, onOpenChat, onOpenNote, onUs
                   </>
                 )}
 
-                {note && (
-                  <div className="profile-section profile-note-section">
-                    <span className="eyebrow">Note · {noteHoursLeft}h left</span>
-                    <div className="profile-note-card">
-                      <Sparkles size={15} />
-                      <p>{note}</p>
-                      {isMe ? (
-                        <span className={`profile-note-privacy ${profile?.notePrivacy === 'private' ? 'private' : ''}`}>
-                          {profile?.notePrivacy === 'private' ? <><Lock size={10} /> Only me</> : <><MessageCircle size={10} /> Study buddies</>}
-                        </span>
-                      ) : (
-                        <span className="profile-note-privacy"><MessageCircle size={10} /> {noteHoursLeft}h</span>
-                      )}
-                    </div>
-                    {profile?.noteReactions?.length > 0 && (
-                      <div className="profile-note-reactions" aria-label="Note reactions">
-                        {profile.noteReactions.map((reaction) => (
-                          <span key={reaction.emoji} className={reaction.mine ? 'mine' : ''}>
-                            {reaction.emoji} {reaction.count}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {!isMe && (
-                      <div className="profile-note-react-row">
-                        <span className="tiny muted">React</span>
-                        {NOTE_REACTIONS.map((emoji) => {
-                          const mine = profile?.noteReactions?.find((item) => item.emoji === emoji)?.mine;
-                          return (
-                            <button
-                              type="button"
-                              key={emoji}
-                              className={mine ? 'active' : ''}
-                              disabled={Boolean(reactionBusy)}
-                              onClick={() => void reactToNote(emoji)}
-                            >
-                              {reactionBusy === emoji ? <LoaderCircle size={13} className="spin" /> : emoji}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {profile?.noteReplies?.length > 0 && (
-                      <div className="profile-note-replies">
-                        {profile.noteReplies.map((item) => (
-                          <div key={item.id} className={item.mine ? 'mine' : ''}>
-                            <strong>{item.mine ? 'You' : item.author?.name || 'Study buddy'}</strong>
-                            <p>{item.body}</p>
-                            <small>{formatTime(item.createdAt)}</small>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {!isMe && (
-                      <div className="profile-note-reply">
-                        <input
-                          className="input"
-                          value={reply}
-                          onChange={(event) => setReply(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter') {
-                              event.preventDefault();
-                              void sendReply();
-                            }
-                          }}
-                          maxLength={400}
-                          placeholder="Reply to this note…"
-                        />
-                        <button type="button" className="btn btn-primary" onClick={() => void sendReply()} disabled={replyBusy || !reply.trim()}>
-                          {replyBusy ? <LoaderCircle size={14} className="spin" /> : <Send size={14} />}
-                        </button>
-                      </div>
-                    )}
-                    {isMe && (
-                      <button type="button" className="btn btn-ghost profile-note-replace" onClick={onOpenNote}>
-                        <Sparkles size={14} /> Replace note
-                      </button>
-                    )}
-                  </div>
-                )}
 
             </>
           )}

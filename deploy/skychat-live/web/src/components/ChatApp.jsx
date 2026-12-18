@@ -77,8 +77,9 @@ import { PinLock } from './PinLock.jsx';
 import { clearTrustedDevice } from '../chatPin.js';
 import { ChatBackground, BACKGROUND_PRESETS, preparePhoto } from './ChatBackground.jsx';
 import { NoteCloud, ProfilePanel } from './ProfilePanel.jsx';
+import { NoteSheet } from './NoteSheet.jsx';
 import { ProfileNoteComposer } from './ProfileNoteComposer.jsx';
-import { playChatChime, playReactionPop, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
+import { playChatChime, playReactionPop, playTypingTone, startRingtone, stopRingtone, unlockChatSound } from '../sound.js';
 import { APP_THEMES, applyAppTheme, readAppTheme, saveAppTheme } from '../themes.js';
 import {
   BuddyQrPanel,
@@ -109,6 +110,11 @@ function isTestProfile(person) {
   const email = String(person?.email || '').toLowerCase();
   const name = String(person?.name || '').toLowerCase();
   return email.startsWith('skyprep.test') || email.startsWith('skyprep_test') || name.includes('skyprep test');
+}
+
+function isActiveNow(lastSeenAt) {
+  const seen = new Date(lastSeenAt || 0).getTime();
+  return Number.isFinite(seen) && seen > 0 && Date.now() - seen < 120000;
 }
 
 function firstGrapheme(value) {
@@ -282,6 +288,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [buddyProfileId, setBuddyProfileId] = useState('');
   const [noteComposerOpen, setNoteComposerOpen] = useState(false);
+  const [noteSheetId, setNoteSheetId] = useState('');
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [nickname, setNickname] = useState(user.name || '');
   const [nicknameBusy, setNicknameBusy] = useState(false);
@@ -372,6 +379,7 @@ export function ChatApp({ token, user, onUserChange }) {
   const pickerOpenRef = useRef(false);
   const pickerGuardUntilRef = useRef(0);
   const typingTimer = useRef(0);
+  const typingSoundRef = useRef(0);
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
   const audioSenderRef = useRef(null);
@@ -405,6 +413,25 @@ export function ChatApp({ token, user, onUserChange }) {
   const blockedIdsRef = useRef([]);
 
   blockedIdsRef.current = blockedIds;
+
+  useEffect(() => {
+    let stopped = false;
+    const ping = () => {
+      if (stopped) return;
+      api('/api/presence', { method: 'POST' }).catch(() => {});
+    };
+    ping();
+    const timer = window.setInterval(ping, 45000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') ping();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   const active = conversations.find((conversation) => conversation.id === activeId) || null;
   const activePeer = active?.peer || null;
@@ -744,6 +771,14 @@ export function ChatApp({ token, user, onUserChange }) {
   }, [locked, loadConversations, loadStories]);
 
   useEffect(() => {
+    if (locked) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadConversations();
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [locked, loadConversations]);
+
+  useEffect(() => {
     const pruneExpiredStories = () => {
       setStories((current) => {
         const next = current.filter(storyIsLive);
@@ -1028,6 +1063,13 @@ export function ChatApp({ token, user, onUserChange }) {
     socket.on('story:new', () => loadStories());
     socket.on('typing', (payload) => {
       if (payload.conversationId !== activeIdRef.current) return;
+      if (payload.typing && soundOn && document.visibilityState === 'visible') {
+        const now = Date.now();
+        if (now - typingSoundRef.current > 3000) {
+          typingSoundRef.current = now;
+          playTypingTone();
+        }
+      }
       setTyping(payload.typing ? `${payload.user?.name || 'Someone'} is typing…` : '');
     });
     socket.on('call:offer', (payload) => {
@@ -3137,28 +3179,36 @@ export function ChatApp({ token, user, onUserChange }) {
               className={`conversation-row ${conversation.id === activeId ? 'active' : ''}`}
             >
               <div className="conversation-open">
-                <button
-                  type="button"
-                  className="conversation-avatar-btn"
-                  onClick={() => {
-                    if (conversation.kind === 'group') {
-                      void openConversation(conversation.id);
-                    } else {
-                      openBuddyProfile(conversation.peer);
-                    }
-                  }}
-                  aria-label={conversation.kind === 'group' ? `Open ${displayName(conversation)}` : `View ${displayName(conversation)}'s profile`}
-                >
-                  <span className="conversation-avatar-wrap">
+                <div className="conversation-avatar-wrap">
+                  <button
+                    type="button"
+                    className="conversation-avatar-btn"
+                    onClick={() => {
+                      if (conversation.kind === 'group') {
+                        void openConversation(conversation.id);
+                      } else {
+                        openBuddyProfile(conversation.peer);
+                      }
+                    }}
+                    aria-label={conversation.kind === 'group' ? `Open ${displayName(conversation)}` : `View ${displayName(conversation)}'s profile`}
+                  >
                     <Avatar
                       user={conversation.kind === 'group'
                         ? { name: displayName(conversation), avatarUrl: conversation.photo || '', accent: 'sky' }
                         : conversation.peer && { ...conversation.peer, name: displayName(conversation) }}
                       size={44}
                     />
-                    {conversation.kind !== 'group' && <NoteCloud note={conversation.peer?.note} />}
-                  </span>
-                </button>
+                  </button>
+                  {conversation.kind !== 'group' && (
+                    <NoteCloud
+                      note={conversation.peer?.note}
+                      onClick={conversation.peer?.id ? () => setNoteSheetId(conversation.peer.id) : undefined}
+                    />
+                  )}
+                  {conversation.kind !== 'group' && isActiveNow(conversation.peer?.lastSeenAt) && (
+                    <span className="presence-dot" title="Active now" aria-label="Active now" />
+                  )}
+                </div>
                 <button
                   type="button"
                   className="conversation-copy-btn"
@@ -3282,12 +3332,14 @@ export function ChatApp({ token, user, onUserChange }) {
                   aria-label={`View ${activeDisplayName}'s profile`}
                 >
                   <Avatar user={activeAvatar} size={40} />
-                  <NoteCloud note={activePeer?.note} />
+                  {isActiveNow(activePeer?.lastSeenAt) && (
+                    <span className="presence-dot" title="Active now" aria-label="Active now" />
+                  )}
                 </div>
               )}
               <div className="thread-title">
                 <strong>{activeDisplayName}</strong>
-                <span>{typing || (activeIsGroup ? `${active.members?.length || 1} members` : (activePeer?.email || 'Private conversation'))}</span>
+                <span>{typing || (activeIsGroup ? `${active.members?.length || 1} members` : (isActiveNow(activePeer?.lastSeenAt) ? 'Active now' : (activePeer?.email || 'Private conversation')))}</span>
               </div>
               <div className="thread-actions">
                 {!embedded && <span className="pin-badge" title="This chat is locked with your 4-digit PIN."><LockKeyhole size={11} /> PIN protected</span>}
@@ -4467,7 +4519,18 @@ export function ChatApp({ token, user, onUserChange }) {
             setBuddyProfileId('');
             setNoteComposerOpen(true);
           }}
+          onOpenNoteDetail={(personId) => {
+            setBuddyProfileId('');
+            setNoteSheetId(personId);
+          }}
           onUserChange={onUserChange}
+          onToast={showToast}
+        />
+      )}
+      {noteSheetId && (
+        <NoteSheet
+          userId={noteSheetId}
+          onClose={() => setNoteSheetId('')}
           onToast={showToast}
         />
       )}

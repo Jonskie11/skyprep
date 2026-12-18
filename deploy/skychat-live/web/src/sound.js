@@ -41,6 +41,21 @@ export function playChatChime() {
   tone(1174.66, 0.1, 0.18);
 }
 
+export function playTypingTone() {
+  if (!audioContext) unlockChatSound();
+  if (!audioContext) return;
+  const play = () => {
+    tone(720, 0, 0.05, 0.018);
+    tone(880, 0.07, 0.06, 0.016);
+    tone(1040, 0.15, 0.07, 0.014);
+  };
+  if (audioContext.state === 'suspended') {
+    void audioContext.resume().then(() => { if (audioContext?.state === 'running') play(); });
+    return;
+  }
+  if (audioContext.state === 'running') play();
+}
+
 export function playReactionPop() {
   if (!audioContext) unlockChatSound();
   if (!audioContext) return;
