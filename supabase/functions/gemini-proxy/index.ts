@@ -322,24 +322,15 @@ async function callGemini(
       : body;
   const deadline = Date.now() + (body.videoUrl ? 130_000 : body.webSearch ? 85_000 : 300_000);
 
-  const plainAnswer = async (model: string) => {
-    try {
-      const plain = await generate(model, apiKey, { ...requestBody, webSearch: false, timeoutMs: 20_000 }, true);
-      if (!plain.ok) return null;
-      const plainText = textFrom(await plain.json());
-      return plainText || null;
-    } catch {
-      return null;
-    }
-  };
-
   for (const [index, model] of candidates.entries()) {
     if (body.videoUrl && index > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
     const remaining = body.videoUrl || body.webSearch ? deadline - Date.now() : Number.POSITIVE_INFINITY;
     if (remaining < 15_000) break;
     const requestForModel = body.videoUrl
       ? { ...requestBody, timeoutMs: Math.min(Number(requestBody.timeoutMs) || 120_000, remaining) }
-      : requestBody;
+      : body.webSearch
+        ? { ...requestBody, timeoutMs: Math.min(Number(requestBody.timeoutMs) || 55_000, remaining) }
+        : requestBody;
     let upstream: Response;
     try {
       upstream = await generate(model, apiKey, requestForModel, body.videoUrl ? false : true);
@@ -347,17 +338,6 @@ async function callGemini(
       const detail = error instanceof Error ? error.message : String(error);
       lastError = `Gemini ${model} failed${detail ? `: ${detail}` : ''}`;
       attempts.push(`${model}: ${detail || 'request failed'}`);
-      if (body.webSearch && /abort|timed out|timeout/i.test(detail)) {
-        const text = await plainAnswer(model);
-        if (text) {
-          return {
-            text,
-            model,
-            sources: [],
-            fallback: 'Online search timed out, so SkyPrep wrote fresh questions without online sources.',
-          };
-        }
-      }
       continue;
     }
     if (upstream.status === 400 && body.videoUrl) {
@@ -366,35 +346,11 @@ async function callGemini(
       requestForModel.videoLowResolution = false;
       upstream = await generate(model, apiKey, requestForModel, false);
     }
-    if (upstream.status === 400 && body.webSearch) {
-      // Some models reject Google Search tools; still return a useful answer without them.
-      const text = await plainAnswer(model);
-      if (text) {
-        return {
-          text,
-          model,
-          sources: [],
-          fallback: 'This model could not use online search, so SkyPrep wrote fresh questions without sources.',
-        };
-      }
-      upstream = await generate(model, apiKey, { ...requestForModel, webSearch: false }, true);
-    }
     if (upstream.status === 400) {
       // Some aliases reject thinkingConfig even though they accept generateContent.
       upstream = await generate(model, apiKey, requestForModel, false);
     }
     if (!upstream.ok) {
-      if (upstream.status === 429 && body.webSearch) {
-        const text = await plainAnswer(model);
-        if (text) {
-          return {
-            text,
-            model,
-            sources: [],
-            fallback: 'Online search is out of quota, so SkyPrep wrote fresh questions without online sources.',
-          };
-        }
-      }
       let detail = '';
       try {
         detail = errorMessage(await upstream.json());
@@ -403,6 +359,7 @@ async function callGemini(
       }
       lastError = `Gemini ${model} failed (${upstream.status})${detail ? `: ${detail}` : ''}`;
       attempts.push(`${model}: HTTP ${upstream.status}${detail ? ` ${detail}` : ''}`);
+      if (body.webSearch && upstream.status === 400) continue;
       if ([401, 403, 404, 429, 500, 502, 503, 504].includes(upstream.status)) continue;
       if (/not found|not supported|does not exist|invalid model|unknown model/i.test(detail)) continue;
       throw new Error(lastError);
