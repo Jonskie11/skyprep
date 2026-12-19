@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const proxy = vi.hoisted(() => ({
   calls: [] as Array<{ messages?: Array<{ content?: string }> }>,
@@ -49,6 +49,11 @@ beforeEach(() => {
   proxy.calls = [];
   proxy.sources = [];
   proxy.fallback = '';
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('SkyPrep web search', () => {
@@ -66,6 +71,39 @@ describe('SkyPrep web search', () => {
     expect(result.questions).toHaveLength(1);
     expect(result.sources).toEqual([{ title: 'PRC', uri: 'https://prc.gov.ph' }]);
     expect(result.fallback).toBeUndefined();
+  });
+
+  it('uses public psychology references when Google Search is out of quota', async () => {
+    proxy.fallback = 'Web search is out of quota, so SkyPrep wrote fresh questions without online sources.';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('list=search')) {
+          return { ok: true, json: async () => ({ query: { search: [{ title: 'Industrial and organizational psychology' }] } }) };
+        }
+        if (url.includes('prop=extracts')) {
+          return {
+            ok: true,
+            json: async () => ({
+              query: { pages: { 1: { title: 'Industrial and organizational psychology', extract: 'I/O psychology applies psychological theories to workplaces.' } } },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ results: [] }) };
+      })
+    );
+
+    const result = await generateQuestionsFromWebWithAi({
+      config: { provider: 'skyprep', apiKey: '', model: 'gemini-3.8-flash' },
+      subject: 'Industrial / Organizational Psychology',
+      maxQuestions: 1,
+    });
+
+    expect(result.questions).toHaveLength(1);
+    expect(result.sources[0]?.title).toContain('Wikipedia');
+    expect(result.fallback).toContain('public psychology references');
+    expect(proxy.calls[1]?.messages?.[0]?.content).toContain('Public psychology references');
   });
 
   it('uses the proxy fallback instead of showing a timeout error', async () => {

@@ -1686,6 +1686,85 @@ async function callAiWithWebSources(
   throw new Error('Online board search needs SkyPrep AI or Gemini. Choose one in Settings.');
 }
 
+async function fetchPublicJson(url: string): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) throw new Error(`Reference search returned ${response.status}.`);
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchPublicReferences(
+  subject: string,
+  topic?: string
+): Promise<{ brief: string; sources: WebSource[] }> {
+  const query = [subject, topic, 'psychology'].filter(Boolean).join(' ');
+  const parts: string[] = [];
+  const sources: WebSource[] = [];
+
+  try {
+    const search = (await fetchPublicJson(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=5&format=json&origin=*`
+    )) as { query?: { search?: Array<{ title?: string }> } };
+    const titles = (search.query?.search ?? []).map((item) => item.title ?? '').filter(Boolean);
+    if (titles.length) {
+      const pages = (await fetchPublicJson(
+        `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=${encodeURIComponent(titles.join('|'))}&format=json&origin=*`
+      )) as { query?: { pages?: Record<string, { title?: string; extract?: string }> } };
+      for (const page of Object.values(pages.query?.pages ?? {})) {
+        const extract = page.extract?.trim();
+        if (!page.title || !extract) continue;
+        parts.push(`### ${page.title}\n${truncate(extract, 1500)}`);
+        sources.push({
+          title: `Wikipedia: ${page.title}`,
+          uri: `https://en.wikipedia.org/wiki/${encodeURIComponent(page.title.replace(/ /g, '_'))}`,
+        });
+      }
+    }
+  } catch {
+    // Wikipedia is optional; OpenAlex may still return usable references.
+  }
+
+  try {
+    const works = (await fetchPublicJson(
+      `https://api.openalex.org/works?search=${encodeURIComponent(query)}&per-page=5&select=title,doi,publication_year,abstract_inverted_index`
+    )) as {
+      results?: Array<{
+        title?: string;
+        doi?: string;
+        publication_year?: number;
+        abstract_inverted_index?: Record<string, number[]>;
+      }>;
+    };
+    for (const work of works.results ?? []) {
+      const index = work.abstract_inverted_index;
+      if (!work.title || !index) continue;
+      const words: string[] = [];
+      for (const [word, positions] of Object.entries(index)) {
+        for (const position of positions) words[position] = word;
+      }
+      const abstract = words.filter(Boolean).join(' ').trim();
+      if (!abstract) continue;
+      parts.push(`### ${work.title}${work.publication_year ? ` (${work.publication_year})` : ''}\n${truncate(abstract, 900)}`);
+      sources.push({
+        title: work.title,
+        uri: work.doi ? `https://doi.org/${work.doi.replace(/^https?:\/\/doi.org\//, '')}` : `https://api.openalex.org/works?search=${encodeURIComponent(work.title)}`,
+      });
+    }
+  } catch {
+    // Keep whichever references were found.
+  }
+
+  return {
+    brief: parts.length ? `Public psychology references:\n\n${parts.join('\n\n')}` : '',
+    sources,
+  };
+}
+
 async function generateWebQuestionsViaResearch({
   config,
   subject,
@@ -1742,6 +1821,20 @@ ${boardContext}` : ''}`,
       fallback = 'Web search is out of quota, so SkyPrep wrote fresh board-style questions without online sources.';
     } else {
       throw error;
+    }
+  }
+
+  if (fallback) {
+    const publicReferences = await searchPublicReferences(subject, topic);
+    if (publicReferences.brief) {
+      research = [research, publicReferences.brief].filter(Boolean).join('\n\n');
+      const seenUris = new Set(sources.map((source) => source.uri));
+      for (const source of publicReferences.sources) {
+        if (seenUris.has(source.uri)) continue;
+        seenUris.add(source.uri);
+        sources.push(source);
+      }
+      fallback = 'Google Search is unavailable right now, so SkyPrep used public psychology references instead.';
     }
   }
 

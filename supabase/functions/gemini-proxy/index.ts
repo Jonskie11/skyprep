@@ -371,8 +371,13 @@ async function callGemini(
     attempts.push(`${model}: no text`);
   }
   const busy = body.videoUrl && attempts.length > 0 && attempts.every((entry) => /HTTP 503/.test(entry));
+  const quotaHit = body.webSearch && attempts.some((entry) => /HTTP 429|quota|rate.?limit/i.test(entry));
   const error = new Error(
-    busy ? 'Gemini is busy right now. Tap Review video again in a moment.' : lastError
+    busy
+      ? 'Gemini is busy right now. Tap Review video again in a moment.'
+      : quotaHit
+        ? 'Online search is out of quota. SkyPrep will use public psychology references instead.'
+        : lastError
   ) as Error & { attempts?: string[] };
   error.attempts = attempts;
   throw error;
