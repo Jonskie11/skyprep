@@ -113,6 +113,9 @@ export function Bank() {
   const [aiSources, setAiSources] = useState<WebSource[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState('');
+  const [aiPreview, setAiPreview] = useState<Question[]>([]);
+  const [aiSelected, setAiSelected] = useState<Set<string>>(new Set());
+  const [aiNote, setAiNote] = useState('');
   const [audioOpen, setAudioOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [printIds, setPrintIds] = useState<string[]>([]);
@@ -214,6 +217,9 @@ export function Bank() {
     setAiDifficulty('mixed');
     setAiSources([]);
     setAiError('');
+    setAiPreview([]);
+    setAiSelected(new Set());
+    setAiNote('');
     setAiOpen(true);
   };
 
@@ -257,7 +263,13 @@ export function Bank() {
           difficulty: aiDifficulty,
           boardContext: boardContextForSubject(subject.name),
         }));
-      if (webResult) setAiSources(webResult.sources);
+      setAiSources(webResult?.sources ?? []);
+      setAiNote(
+        webResult?.fallback ||
+          (webResult?.sources.length
+            ? `Based on public board-review sources for ${subject.name}. Check the links below.`
+            : '')
+      );
       const now = new Date().toISOString();
       const questions: Question[] = generated.map((question) => ({
         id: uid('q'),
@@ -275,24 +287,62 @@ export function Bank() {
         createdAt: now,
         origin: 'generated',
       }));
-      dispatch({ type: 'questions/add', questions });
+      setAiPreview(questions);
+      setAiSelected(new Set(questions.map((question) => question.id)));
       toast({
-        title: `${questions.length} ${aiMode === 'search' ? 'board-search' : 'AI'} questions added`,
-        message:
-          aiMode === 'search'
-            ? webResult?.fallback ||
-              (webResult?.sources.length
-                ? `Based on public board-review sources for ${subject.name}. Check the sources below.`
-                : `Fresh board-style items for ${subject.name}. No web sources were returned.`)
-            : `Fresh items for ${subject.name}${aiTopic.trim() ? ` · ${aiTopic.trim()}` : ''}. They are in your bank now.`,
+        title: `${questions.length} questions ready for review`,
+        message: 'Check the answer and explanation for each item, then add the ones you want.',
         tone: 'good',
       });
-      if (aiMode === 'create') setAiOpen(false);
     } catch (error) {
       setAiError(error instanceof Error ? error.message : 'The AI could not write the questions.');
     } finally {
       setAiBusy(false);
     }
+  };
+
+  const discardAiPreview = () => {
+    setAiPreview([]);
+    setAiSelected(new Set());
+    setAiSources([]);
+    setAiNote('');
+    setAiError('');
+  };
+
+  const toggleAiQuestion = (id: string) => {
+    setAiSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllAiQuestions = () => {
+    setAiSelected((current) =>
+      current.size === aiPreview.length ? new Set() : new Set(aiPreview.map((question) => question.id))
+    );
+  };
+
+  const addReviewedAiQuestions = () => {
+    const questions = aiPreview.filter((question) => aiSelected.has(question.id));
+    if (!questions.length) {
+      setAiError('Select at least one question to add.');
+      return;
+    }
+    dispatch({ type: 'questions/add', questions });
+    const subjectName = state.subjects.find((subject) => subject.id === questions[0].subjectId)?.name ?? 'your bank';
+    toast({
+      title: `${questions.length} question${questions.length === 1 ? '' : 's'} added`,
+      message: `Reviewed and added to ${subjectName}.`,
+      tone: 'good',
+    });
+    setAiPreview([]);
+    setAiSelected(new Set());
+    setAiSources([]);
+    setAiNote('');
+    setAiError('');
+    setAiOpen(false);
   };
 
   const openCreate = () => {
@@ -816,93 +866,122 @@ export function Bank() {
         onClose={() => {
           if (!aiBusy) setAiOpen(false);
         }}
-        title={aiMode === 'search' ? 'Search past board questions' : 'Let AI write the whole set'}
+        title={aiPreview.length ? 'Review before adding' : aiMode === 'search' ? 'Search past board questions' : 'Let AI write the whole set'}
         subtitle={
-          aiMode === 'search'
-            ? 'SkyPrep searches public BLEPP/board-review sources and previous-exam discussions, then writes fresh board-style items from the patterns it finds.'
-            : 'Choose a subject and topic. The AI writes fresh board-style items with explanations and adds them straight to your bank.'
+          aiPreview.length
+            ? 'Check each stem, answer, and explanation. Uncheck anything you do not want, then add the rest to your bank.'
+            : aiMode === 'search'
+              ? 'SkyPrep searches public BLEPP/board-review sources and previous-exam discussions, then writes fresh board-style items from the patterns it finds.'
+              : 'Choose a subject and topic. The AI writes fresh board-style items with explanations for you to review before adding.'
         }
         wide
         footer={
-          <>
-            <button type="button" className="btn btn-ghost" onClick={() => setAiOpen(false)} disabled={aiBusy}>
-              {aiSources.length ? 'Close' : 'Cancel'}
-            </button>
-            <button type="button" className="btn btn-primary" onClick={() => void generateWithAi()} disabled={aiBusy || !aiSubjectId}>
-              {aiBusy ? <Loader2 size={15} className="spin" /> : aiMode === 'search' ? <Globe2 size={15} /> : <Wand2 size={15} />}
-              {aiBusy
-                ? aiMode === 'search'
-                  ? `Searching and writing ${aiCount} questions…`
-                  : `Writing ${aiCount} questions…`
-                : aiMode === 'search'
-                  ? `Search & write ${aiCount}`
-                  : `Generate ${aiCount} questions`}
-            </button>
-          </>
+          aiPreview.length ? (
+            <>
+              <button type="button" className="btn btn-ghost" onClick={discardAiPreview}>
+                Discard
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={addReviewedAiQuestions}
+                disabled={aiSelected.size === 0}
+              >
+                <Plus size={15} />
+                Add {aiSelected.size || ''} to bank
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn btn-ghost" onClick={() => setAiOpen(false)} disabled={aiBusy}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => void generateWithAi()} disabled={aiBusy || !aiSubjectId}>
+                {aiBusy ? <Loader2 size={15} className="spin" /> : aiMode === 'search' ? <Globe2 size={15} /> : <Wand2 size={15} />}
+                {aiBusy
+                  ? aiMode === 'search'
+                    ? `Searching and writing ${aiCount} questions…`
+                    : `Writing ${aiCount} questions…`
+                  : aiMode === 'search'
+                    ? `Search & write ${aiCount}`
+                    : `Generate ${aiCount} questions`}
+              </button>
+            </>
+          )
         }
       >
         <div className="stack stack-3">
-          <div className="row row-wrap gap-8">
-            <button
-              type="button"
-              className={`chip ${aiMode === 'create' ? 'active' : ''}`}
-              onClick={() => { setAiMode('create'); setAiSources([]); setAiError(''); }}
-            >
-              Create new
-            </button>
-            <button
-              type="button"
-              className={`chip ${aiMode === 'search' ? 'active' : ''}`}
-              onClick={() => { setAiMode('search'); setAiSources([]); setAiError(''); }}
-            >
-              Search past board questions
-            </button>
-          </div>
-          <div className="input-row">
-            <div className="field">
-              <label className="label" htmlFor="ai-subject">Subject</label>
-              <select id="ai-subject" className="select" value={aiSubjectId} onChange={(e) => setAiSubjectId(e.target.value)}>
-                {activeSubjects.map((subject) => (
-                  <option key={subject.id} value={subject.id}>{subject.name}</option>
-                ))}
-              </select>
+          {!aiPreview.length && (
+            <>
+              <div className="row row-wrap gap-8">
+                <button
+                  type="button"
+                  className={`chip ${aiMode === 'create' ? 'active' : ''}`}
+                  onClick={() => { setAiMode('create'); setAiSources([]); setAiError(''); }}
+                >
+                  Create new
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${aiMode === 'search' ? 'active' : ''}`}
+                  onClick={() => { setAiMode('search'); setAiSources([]); setAiError(''); }}
+                >
+                  Search past board questions
+                </button>
+              </div>
+              <div className="input-row">
+                <div className="field">
+                  <label className="label" htmlFor="ai-subject">Subject</label>
+                  <select id="ai-subject" className="select" value={aiSubjectId} onChange={(e) => setAiSubjectId(e.target.value)}>
+                    {activeSubjects.map((subject) => (
+                      <option key={subject.id} value={subject.id}>{subject.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label" htmlFor="ai-count">How many?</label>
+                  <select id="ai-count" className="select" value={aiCount} onChange={(e) => setAiCount(Number(e.target.value))}>
+                    {[10, 20, 30, 40, 50].map((count) => (
+                      <option key={count} value={count}>{count} questions</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="ai-topic">Topic <span className="muted" style={{ fontWeight: 500 }}>(optional)</span></label>
+                <input
+                  id="ai-topic"
+                  className="input"
+                  placeholder="e.g. Psychometric theories, labor relations, abnormal psychology"
+                  value={aiTopic}
+                  onChange={(e) => setAiTopic(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="ai-difficulty">Difficulty</label>
+                <select id="ai-difficulty" className="select" value={aiDifficulty} onChange={(e) => setAiDifficulty(e.target.value as Difficulty | 'mixed')}>
+                  <option value="mixed">Mixed (recommended)</option>
+                  <option value="easy">Easy</option>
+                  <option value="medium">Medium</option>
+                  <option value="hard">Hard</option>
+                </select>
+              </div>
+              <div className="banner">
+                {aiMode === 'search' ? <Globe2 size={16} /> : <Sparkles size={16} />}
+                <span className="flex-1">
+                  {aiMode === 'search'
+                    ? 'The AI searches public board-review sources and previous-exam discussions, then writes fresh questions based on the patterns it finds. You review everything before it reaches your bank.'
+                    : 'The AI writes every item from scratch, including application and scenario questions. It follows the official PRC/CHRA coverage for the chosen subject. You review everything before it reaches your bank.'}
+                </span>
+              </div>
+            </>
+          )}
+          {aiPreview.length > 0 && aiNote && (
+            <div className="banner">
+              <ExternalLink size={16} />
+              <span className="flex-1">{aiNote}</span>
             </div>
-            <div className="field">
-              <label className="label" htmlFor="ai-count">How many?</label>
-              <select id="ai-count" className="select" value={aiCount} onChange={(e) => setAiCount(Number(e.target.value))}>
-                {[10, 20, 30, 40, 50].map((count) => (
-                  <option key={count} value={count}>{count} questions</option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <div className="field">
-            <label className="label" htmlFor="ai-topic">Topic <span className="muted" style={{ fontWeight: 500 }}>(optional)</span></label>
-            <input
-              id="ai-topic"
-              className="input"
-              placeholder="e.g. Psychometric theories, labor relations, abnormal psychology"
-              value={aiTopic}
-              onChange={(e) => setAiTopic(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label className="label" htmlFor="ai-difficulty">Difficulty</label>
-            <select id="ai-difficulty" className="select" value={aiDifficulty} onChange={(e) => setAiDifficulty(e.target.value as Difficulty | 'mixed')}>
-              <option value="mixed">Mixed (recommended)</option>
-              <option value="easy">Easy</option>
-              <option value="medium">Medium</option>
-              <option value="hard">Hard</option>
-            </select>
-          </div>
-          <div className="banner">
-            {aiMode === 'search' ? <Globe2 size={16} /> : <Sparkles size={16} />}
-            <span className="flex-1">
-              {aiMode === 'search'
-                ? 'The AI searches public board-review sources and previous-exam discussions, then writes fresh questions based on the patterns it finds. Sources appear below after the search.'
-                : 'The AI writes every item from scratch, including application and scenario questions. It follows the official PRC/CHRA coverage for the chosen subject. Review them in the bank and use the wand button to repair anything that feels off.'}
-            </span>
-          </div>
+          )}
           {aiMode === 'search' && aiSources.length > 0 && (
             <div className="banner">
               <ExternalLink size={16} />
@@ -919,6 +998,76 @@ export function Bank() {
                 </ul>
               </div>
             </div>
+          )}
+          {aiPreview.length > 0 && (
+            <>
+              <div className="row between gap-8" style={{ flexWrap: 'wrap' }}>
+                <div>
+                  <div className="small strong">{aiPreview.length} questions ready</div>
+                  <div className="tiny muted">{aiSelected.size} of {aiPreview.length} selected</div>
+                </div>
+                <div className="row gap-6">
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={toggleAllAiQuestions}>
+                    {aiSelected.size === aiPreview.length ? 'Clear all' : 'Select all'}
+                  </button>
+                </div>
+              </div>
+              {aiPreview.map((question, index) => {
+                const selected = aiSelected.has(question.id);
+                return (
+                  <div
+                    key={question.id}
+                    style={{
+                      borderRadius: 14,
+                      padding: 12,
+                      border: `1px solid ${selected ? 'var(--sky-300)' : 'var(--line)'}`,
+                      background: selected ? 'var(--sky-25)' : 'var(--surface)',
+                    }}
+                  >
+                    <div className="row gap-8" style={{ alignItems: 'flex-start' }}>
+                      <input
+                        id={`ai-review-${question.id}`}
+                        type="checkbox"
+                        checked={selected}
+                        onChange={() => toggleAiQuestion(question.id)}
+                        style={{ marginTop: 3 }}
+                      />
+                      <label htmlFor={`ai-review-${question.id}`} className="flex-1" style={{ cursor: 'pointer' }}>
+                        <div className="row between gap-8" style={{ flexWrap: 'wrap' }}>
+                          <span className="small strong">Question {index + 1}</span>
+                          <span className="row gap-6">
+                            <DifficultyBadge difficulty={question.difficulty} />
+                            <TypeBadge type={question.type} />
+                          </span>
+                        </div>
+                        <div className="small" style={{ fontWeight: 600, marginTop: 6 }}>{question.stem}</div>
+                        <ol type="A" className="small" style={{ margin: '6px 0 0', paddingLeft: 20 }}>
+                          {question.choices.map((choice, choiceIndex) => (
+                            <li
+                              key={choiceIndex}
+                              style={{
+                                fontWeight: choiceIndex === question.answer ? 700 : 400,
+                                color: choiceIndex === question.answer ? 'var(--sky-700)' : undefined,
+                              }}
+                            >
+                              {choice}
+                              {choiceIndex === question.answer ? ' ✓' : ''}
+                            </li>
+                          ))}
+                        </ol>
+                        <div className="tiny muted" style={{ marginTop: 6 }}>
+                          Answer: {String.fromCharCode(65 + question.answer)}
+                          {question.topic ? ` · ${question.topic}` : ''}
+                        </div>
+                        <div className="tiny" style={{ marginTop: 4 }}>
+                          <strong>Why:</strong> {question.explanation}
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+            </>
           )}
           {aiError && <div className="banner warn">{aiError}</div>}
         </div>
