@@ -231,7 +231,7 @@ async function availableModels(apiKey: string): Promise<string[]> {
     const timer = setTimeout(() => controller.abort(), 8_000);
     let upstream: Response;
     try {
-      upstream = await fetch(`${GEMINI_URL}/models?key=${encodeURIComponent(apiKey)}&pageSize=1000`, {
+      upstream = await fetch(`${GEMINI_URL}/models?key=${encodeURIComponent(apiKey)}&pageSize=200`, {
         signal: controller.signal,
       });
     } finally {
@@ -299,7 +299,7 @@ async function callGemini(
   body: ProxyBody
 ): Promise<{ text: string; model: string; sources: WebSource[]; fallback?: string }> {
   const selected = String(body.model ?? '').replace(/^models\//, '').trim();
-  const discovered = body.videoUrl ? [] : await availableModels(apiKey);
+  const discovered = body.videoUrl || body.webSearch ? [] : await availableModels(apiKey);
   const selectedAvailable = !discovered.length || discovered.includes(selected);
   const discoveredFlash = discovered.filter((name) => /flash/i.test(name)).slice(0, 4);
   const fastVideoModel = /flash-lite/i.test(selected) ? selected : VIDEO_MODELS[0];
@@ -318,13 +318,13 @@ async function callGemini(
   const requestBody = body.videoUrl
     ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 25_000, 25_000) }
     : body.webSearch
-      ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 165_000, 75_000) }
+      ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 55_000, 55_000) }
       : body;
-  const deadline = Date.now() + (body.videoUrl ? 130_000 : 300_000);
+  const deadline = Date.now() + (body.videoUrl ? 130_000 : body.webSearch ? 85_000 : 300_000);
 
   const plainAnswer = async (model: string) => {
     try {
-      const plain = await generate(model, apiKey, { ...requestBody, webSearch: false }, true);
+      const plain = await generate(model, apiKey, { ...requestBody, webSearch: false, timeoutMs: 20_000 }, true);
       if (!plain.ok) return null;
       const plainText = textFrom(await plain.json());
       return plainText || null;
@@ -335,7 +335,7 @@ async function callGemini(
 
   for (const [index, model] of candidates.entries()) {
     if (body.videoUrl && index > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
-    const remaining = body.videoUrl ? deadline - Date.now() : Number.POSITIVE_INFINITY;
+    const remaining = body.videoUrl || body.webSearch ? deadline - Date.now() : Number.POSITIVE_INFINITY;
     if (remaining < 15_000) break;
     const requestForModel = body.videoUrl
       ? { ...requestBody, timeoutMs: Math.min(Number(requestBody.timeoutMs) || 120_000, remaining) }

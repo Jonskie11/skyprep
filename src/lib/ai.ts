@@ -1658,7 +1658,7 @@ async function callSkyPrepWebSearch(
       json: options.json,
       temperature: options.temperature,
       maxOutputTokens: options.maxOutputTokens,
-      timeoutMs: 165_000,
+      timeoutMs: 90_000,
       webSearch: true,
     },
   });
@@ -1686,6 +1686,79 @@ async function callAiWithWebSources(
   throw new Error('Online board search needs SkyPrep AI or Gemini. Choose one in Settings.');
 }
 
+async function generateWebQuestionsViaResearch({
+  config,
+  subject,
+  topic,
+  target,
+  difficulty,
+  boardContext,
+}: {
+  config: AiConfig;
+  subject: string;
+  topic?: string;
+  target: number;
+  difficulty: Difficulty | 'mixed';
+  boardContext?: string;
+}): Promise<WebQuestionResult> {
+  let research = '';
+  let sources: WebSource[] = [];
+  let fallback = '';
+  try {
+    const result = await callAiWithWebSources(config, {
+      messages: [
+        {
+          role: 'user',
+          content: `You are a Philippine Psychology board exam researcher.
+Use Google Search to find publicly available BLEPP/board exam previous questions, review materials, exam recalls,
+and PRC board coverage for ${subject}${topic ? `, focused on ${topic}` : ''}.
+
+Return a concise research brief, not questions. Include:
+1. Recurring topics and high-yield facts.
+2. Common question patterns and typical distractors.
+3. Application or scenario angles likely to appear.
+4. Source titles and URLs you used.
+
+Keep it under 900 words and write only the brief.
+Subject: ${subject}
+${topic ? `Topic: ${topic}` : 'Cover the major areas of the subject.'}
+${boardContext ? `Official board coverage and item-writing guidance:
+${boardContext}` : ''}`,
+        },
+      ],
+      json: false,
+      temperature: 0.3,
+      maxOutputTokens: 1400,
+      timeoutMs: 90_000,
+    });
+    research = result.text.trim();
+    sources = result.sources;
+    fallback = result.fallback ?? '';
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (isTimeoutError(message)) {
+      fallback = 'Online search took too long, so SkyPrep wrote fresh board-style questions without online sources.';
+    } else if (isQuotaError(message)) {
+      fallback = 'Web search is out of quota, so SkyPrep wrote fresh board-style questions without online sources.';
+    } else {
+      throw error;
+    }
+  }
+
+  const questions = await generateQuestionsForSubjectWithAi({
+    config,
+    subject,
+    topic,
+    maxQuestions: target,
+    difficulty,
+    boardContext: [boardContext, research ? `Research brief from public board-review sources:
+${truncate(research, 12000)}` : '']
+      .filter(Boolean)
+      .join('\n\n'),
+  });
+  return { questions, sources, ...(fallback ? { fallback } : {}) };
+}
+
 export async function generateQuestionsFromWebWithAi({
   config,
   subject,
@@ -1703,6 +1776,9 @@ export async function generateQuestionsFromWebWithAi({
 }): Promise<WebQuestionResult> {
   if (!isAiConfigured(config)) throw new Error('Connect SkyPrep AI or Gemini in Settings first.');
   const target = Math.max(1, Math.min(50, Math.trunc(maxQuestions)));
+  if (config.provider === 'skyprep') {
+    return generateWebQuestionsViaResearch({ config, subject, topic, target, difficulty, boardContext });
+  }
   // Search-grounded batches are slower than plain generation; smaller batches keep each proxy call under its timeout.
   const batchSize = Math.min(4, target);
   const all: GeneratedQuestion[] = [];
