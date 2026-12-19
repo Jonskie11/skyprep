@@ -9,19 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Confirm test user
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_ID || 'hgpvpplcwrpvejkvgbdb' }}
-        run: |
-          python3 - <<'PY' > /tmp/query.json
-          import json
-          print(json.dumps({"query": "update auth.users set email_confirmed_at = now(), updated_at = now() where email = 'skyprep.test.1797641171@gmail.com';"}))
-          PY
-          curl -fsS -X POST "https://api.supabase.com/v1/projects/$PROJECT_REF/database/query" \
-            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
-            --data-binary @/tmp/query.json
-      - name: Call web search proxy
+      - name: Create test user
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_ID || 'hgpvpplcwrpvejkvgbdb' }}
@@ -29,7 +17,7 @@ jobs:
           set -e
           URL="https://$PROJECT_REF.supabase.co"
           curl -fsS "https://api.supabase.com/v1/projects/$PROJECT_REF/api-keys" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" > /tmp/keys.json
-          ANON=$(python3 - <<'PY'
+          python3 - <<'PY' > /tmp/anon
           import json
           keys=json.load(open('/tmp/keys.json'))
           for key in keys:
@@ -37,10 +25,29 @@ jobs:
                   print(key.get('api_key',''))
                   break
           PY
-          )
-          test -n "$ANON"
+          test -s /tmp/anon
+          EMAIL="skyprep.test.$(date +%s)@gmail.com"
+          echo "$EMAIL" > /tmp/email
+          curl -fsS -X POST "$URL/auth/v1/signup" -H "apikey: $(cat /tmp/anon)" -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$EMAIL\",\"password\":\"SkyPrepTest!2026\"}" > /tmp/signup.json
+          python3 - <<'PY' > /tmp/query.json
+          import json
+          email=open('/tmp/email').read().strip()
+          print(json.dumps({"query": f"update auth.users set email_confirmed_at = now(), updated_at = now() where email = '{email}';"}))
+          PY
+          curl -fsS -X POST "https://api.supabase.com/v1/projects/$PROJECT_REF/database/query" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
+            --data-binary @/tmp/query.json
+      - name: Call web search proxy
+        env:
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_ID || 'hgpvpplcwrpvejkvgbdb' }}
+        run: |
+          set -e
+          URL="https://$PROJECT_REF.supabase.co"
+          ANON=$(cat /tmp/anon)
+          EMAIL=$(cat /tmp/email)
           TOKEN=$(curl -fsS -X POST "$URL/auth/v1/token?grant_type=password" -H "apikey: $ANON" -H 'Content-Type: application/json' \
-            -d '{"email":"skyprep.test.1797641171@gmail.com","password":"SkyPrepTest!2026"}' | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+            -d "{\"email\":\"$EMAIL\",\"password\":\"SkyPrepTest!2026\"}" | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
           python3 - <<'PY' > /tmp/body.json
           import json
           prompt = """You are a Philippine Psychology board exam researcher.
@@ -61,6 +68,7 @@ jobs:
           print('text_chars:', len(data.get('text') or ''))
           print('preview:', (data.get('text') or '')[:300].replace('\n',' '))
           print('error:', data.get('error'))
+          print('attempts:', (data.get('attempts') or [])[:8])
           PY
       - name: Delete test user
         if: always()
@@ -70,7 +78,8 @@ jobs:
         run: |
           python3 - <<'PY' > /tmp/query.json
           import json
-          print(json.dumps({"query": "delete from auth.users where email = 'skyprep.test.1797641171@gmail.com';"}))
+          email=open('/tmp/email').read().strip()
+          print(json.dumps({"query": f"delete from auth.users where email = '{email}';"}))
           PY
           curl -fsS -X POST "https://api.supabase.com/v1/projects/$PROJECT_REF/database/query" \
             -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
