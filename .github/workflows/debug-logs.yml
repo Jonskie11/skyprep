@@ -1,0 +1,21 @@
+name: Debug Supabase logs
+
+on:
+  workflow_dispatch:
+
+jobs:
+  logs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.6.0
+      - name: Show CLI log help
+        run: supabase functions logs --help
+      - name: Fetch recent gemini-proxy logs
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_ID || 'hgpvpplcwrpvejkvgbdb' }}
+        run: |
+          timeout 60 supabase functions logs gemini-proxy --project-ref "$PROJECT_REF" || true
