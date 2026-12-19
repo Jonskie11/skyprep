@@ -1,6 +1,12 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta';
+const VIDEO_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-flash-latest',
+  'gemini-3.7-flash',
+];
 const FALLBACK_MODELS = [
   'gemini-3.8-flash',
   'gemini-flash-latest',
@@ -41,6 +47,7 @@ interface ProxyBody {
   transcriptOnly?: boolean;
   webSearch?: boolean;
   videoFps?: number;
+  videoLowResolution?: boolean;
 }
 
 function response(body: unknown, status = 200): Response {
@@ -220,7 +227,16 @@ async function availableModels(apiKey: string): Promise<string[]> {
     return modelCache.models;
   }
   try {
-    const upstream = await fetch(`${GEMINI_URL}/models?key=${encodeURIComponent(apiKey)}&pageSize=1000`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    let upstream: Response;
+    try {
+      upstream = await fetch(`${GEMINI_URL}/models?key=${encodeURIComponent(apiKey)}&pageSize=200`, {
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     if (!upstream.ok) return [];
     const data = (await upstream.json()) as {
       models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
@@ -244,10 +260,16 @@ async function availableModels(apiKey: string): Promise<string[]> {
 }
 
 async function generate(model: string, apiKey: string, body: ProxyBody, useThinking: boolean) {
-  const maxOutputTokens = Math.min(Math.max(Number(body.maxOutputTokens) || 2048, 512), 32768);
+  const maxOutputTokens = Math.min(
+    Math.max(Number(body.maxOutputTokens) || 2048, 512),
+    body.videoUrl && !body.json ? 1024 : 32768
+  );
   const generationConfig: Record<string, unknown> = {
     temperature: typeof body.temperature === 'number' ? body.temperature : 0.6,
     maxOutputTokens,
+    ...(body.videoUrl && body.videoLowResolution !== false
+      ? { mediaResolution: 'MEDIA_RESOLUTION_LOW' }
+      : {}),
   };
   if (body.json) generationConfig.responseMimeType = 'application/json';
   if (useThinking && /flash/i.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -277,86 +299,58 @@ async function callGemini(
   body: ProxyBody
 ): Promise<{ text: string; model: string; sources: WebSource[]; fallback?: string }> {
   const selected = String(body.model ?? '').replace(/^models\//, '').trim();
-  const discovered = await availableModels(apiKey);
+  const discovered = body.videoUrl || body.webSearch ? [] : await availableModels(apiKey);
   const selectedAvailable = !discovered.length || discovered.includes(selected);
   const discoveredFlash = discovered.filter((name) => /flash/i.test(name)).slice(0, 4);
-  const candidates = [
-    ...new Set([
-      selectedAvailable ? selected : '',
-      ...discoveredFlash,
-      ...FALLBACK_MODELS,
-    ].filter(Boolean)),
-  ].slice(0, 20);
+  const fastVideoModel = /flash-lite/i.test(selected) ? selected : VIDEO_MODELS[0];
+  const candidates = body.videoUrl
+    ? Array<string>(5).fill(fastVideoModel)
+    : [
+        ...new Set([
+          selectedAvailable ? selected : '',
+          ...discoveredFlash,
+          ...FALLBACK_MODELS,
+        ].filter(Boolean)),
+      ].slice(0, 20);
   let lastError = 'Gemini did not return an answer.';
+  const attempts: string[] = [];
   // Search grounding is slow. Leave room to retry the same model without search before the function deadline.
-  const requestBody = body.webSearch
-    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 120_000, 55_000) }
-    : body;
+  const requestBody = body.videoUrl
+    ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 25_000, 25_000) }
+    : body.webSearch
+      ? { ...body, timeoutMs: Math.min(Number(body.timeoutMs) || 55_000, 55_000) }
+      : body;
+  const deadline = Date.now() + (body.videoUrl ? 130_000 : body.webSearch ? 85_000 : 300_000);
 
-  const plainAnswer = async (model: string) => {
-    try {
-      const plain = await generate(model, apiKey, { ...requestBody, webSearch: false }, true);
-      if (!plain.ok) return null;
-      const plainText = textFrom(await plain.json());
-      return plainText || null;
-    } catch {
-      return null;
-    }
-  };
-
-  for (const model of candidates) {
+  for (const [index, model] of candidates.entries()) {
+    if (body.videoUrl && index > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
+    const remaining = body.videoUrl || body.webSearch ? deadline - Date.now() : Number.POSITIVE_INFINITY;
+    if (remaining < 15_000) break;
+    const requestForModel = body.videoUrl
+      ? { ...requestBody, timeoutMs: Math.min(Number(requestBody.timeoutMs) || 120_000, remaining) }
+      : body.webSearch
+        ? { ...requestBody, timeoutMs: Math.min(Number(requestBody.timeoutMs) || 55_000, remaining) }
+        : requestBody;
     let upstream: Response;
     try {
-      upstream = await generate(model, apiKey, requestBody, true);
+      upstream = await generate(model, apiKey, requestForModel, body.videoUrl ? false : true);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       lastError = `Gemini ${model} failed${detail ? `: ${detail}` : ''}`;
-      if (body.webSearch && /abort|timed out|timeout/i.test(detail)) {
-        const text = await plainAnswer(model);
-        if (text) {
-          return {
-            text,
-            model,
-            sources: [],
-            fallback: 'Online search timed out, so SkyPrep wrote fresh questions without online sources.',
-          };
-        }
-      }
+      attempts.push(`${model}: ${detail || 'request failed'}`);
       continue;
     }
-    if (upstream.status === 400 && body.videoFps) {
-      // Older models reject videoMetadata; retry without the frame-rate hint.
-      upstream = await generate(model, apiKey, { ...requestBody, videoFps: undefined }, true);
-    }
-    if (upstream.status === 400 && body.webSearch) {
-      // Some models reject Google Search tools; still return a useful answer without them.
-      const text = await plainAnswer(model);
-      if (text) {
-        return {
-          text,
-          model,
-          sources: [],
-          fallback: 'This model could not use online search, so SkyPrep wrote fresh questions without sources.',
-        };
-      }
-      upstream = await generate(model, apiKey, { ...requestBody, webSearch: false }, true);
+    if (upstream.status === 400 && body.videoUrl) {
+      // Older models reject videoMetadata or mediaResolution; retry without both hints.
+      requestForModel.videoFps = undefined;
+      requestForModel.videoLowResolution = false;
+      upstream = await generate(model, apiKey, requestForModel, false);
     }
     if (upstream.status === 400) {
       // Some aliases reject thinkingConfig even though they accept generateContent.
-      upstream = await generate(model, apiKey, requestBody, false);
+      upstream = await generate(model, apiKey, requestForModel, false);
     }
     if (!upstream.ok) {
-      if (upstream.status === 429 && body.webSearch) {
-        const text = await plainAnswer(model);
-        if (text) {
-          return {
-            text,
-            model,
-            sources: [],
-            fallback: 'Online search is out of quota, so SkyPrep wrote fresh questions without online sources.',
-          };
-        }
-      }
       let detail = '';
       try {
         detail = errorMessage(await upstream.json());
@@ -364,6 +358,8 @@ async function callGemini(
         // ignore malformed upstream errors
       }
       lastError = `Gemini ${model} failed (${upstream.status})${detail ? `: ${detail}` : ''}`;
+      attempts.push(`${model}: HTTP ${upstream.status}${detail ? ` ${detail}` : ''}`);
+      if (body.webSearch && upstream.status === 400) continue;
       if ([401, 403, 404, 429, 500, 502, 503, 504].includes(upstream.status)) continue;
       if (/not found|not supported|does not exist|invalid model|unknown model/i.test(detail)) continue;
       throw new Error(lastError);
@@ -372,8 +368,19 @@ async function callGemini(
     const text = textFrom(data);
     if (text) return { text, model, sources: sourcesFrom(data) };
     lastError = `Gemini ${model} returned no text.`;
+    attempts.push(`${model}: no text`);
   }
-  throw new Error(lastError);
+  const busy = body.videoUrl && attempts.length > 0 && attempts.every((entry) => /HTTP 503/.test(entry));
+  const quotaHit = body.webSearch && attempts.some((entry) => /HTTP 429|quota|rate.?limit/i.test(entry));
+  const error = new Error(
+    busy
+      ? 'Gemini is busy right now. Tap Review video again in a moment.'
+      : quotaHit
+        ? 'Online search is out of quota. SkyPrep will use public psychology references instead.'
+        : lastError
+  ) as Error & { attempts?: string[] };
+  error.attempts = attempts;
+  throw error;
 }
 
 Deno.serve(async (request) => {
@@ -436,12 +443,14 @@ Deno.serve(async (request) => {
     return response(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'SkyPrep AI failed.';
+    const attempts = (error as { attempts?: string[] }).attempts;
     if (/abort|timed out|timeout/i.test(message)) {
       if (body.videoUrl || body.videoFps) {
         return response(
           {
             error: 'Video analysis took too long. Try a shorter video, or paste the transcript below and generate from it.',
             code: 'VIDEO_TIMEOUT',
+            attempts,
           },
           504
         );
@@ -463,6 +472,6 @@ Deno.serve(async (request) => {
         504
       );
     }
-    return response({ error: message }, 502);
+    return response({ error: message, attempts }, 502);
   }
 });
