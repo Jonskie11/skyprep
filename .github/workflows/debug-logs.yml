@@ -18,6 +18,6 @@ jobs:
           echo "Range: $START -> $END"
           curl -sS -i -G "https://api.supabase.com/v1/projects/$PROJECT_REF/analytics/endpoints/logs" \
             -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
-            --data-urlencode "sql=select timestamp, event_message from edge_logs order by timestamp desc limit 10" \
+            --data-urlencode "sql=select timestamp from logs order by timestamp desc limit 10" \
             --data-urlencode "iso_timestamp_start=$START" \
             --data-urlencode "iso_timestamp_end=$END"
